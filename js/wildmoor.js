@@ -57,6 +57,7 @@ const MOBS={
   bog:{name:'Bog slime',where:'Deep forest',hp:5,spd:26,dmg:1,xp:5,r:5,aggro:100,hop:1,spr:[mk(slimeR,{k:'#2a1638',g:'#a066d0',G:'#7444a0',w:'#f0d8ff'})]},
   skel:{name:'Skeleton',where:'Forest, after dark',hp:7,spd:34,dmg:2,xp:8,r:5,aggro:120,spr:[mk(skelR,{k:'#2a2430',w:'#ece6d6',r:'#ff4040'})]},
   bat:{name:'Night bat',where:'Everywhere at night',hp:2,spd:50,dmg:1,xp:4,r:5,aggro:130,fly:1,spr:[mk(batA,{k:'#1a1020',p:'#6a4a8a',r:'#ffdd44'}),mk(batB,{k:'#1a1020',p:'#6a4a8a',r:'#ffdd44'})]},
+  archer:{name:'Bone archer',where:'Ruins and woods at night',hp:5,spd:30,dmg:1,xp:9,r:5,aggro:150,ranged:1,spr:[mk(skelR,{k:'#1e2a24',w:'#d8e3c6',r:'#6dff8a'})]},
   golem:{name:'Rock golem',where:'Stony hills',hp:14,spd:18,dmg:3,xp:15,r:6,aggro:100,spr:[]},
   king:{name:'Golem King',where:'His lair in the peaks',hp:80,spd:26,dmg:4,xp:120,r:12,aggro:150,boss:1,spr:[]}
 };
@@ -931,21 +932,22 @@ function unstuck(){
  leap(target||{x:camp.x,y:camp.y+32});toast('Moved to safe ground','#8bf3ff')
 }
 
-function mkMob(type,x,y){const d=MOBS[type];return{type,d,x,y,hp:d.hp,kx:0,ky:0,vx:0,vy:0,hurt:0,t:rnd()*3,wt:0,st:'chase',st_t:3,aggro:false}}
+function mkMob(type,x,y){const d=MOBS[type];return{type,d,x,y,hp:d.hp,max:d.hp,kx:0,ky:0,vx:0,vy:0,hurt:0,t:rnd()*3,wt:0,st:'chase',st_t:3,aggro:false}}
 const need=()=>10+P.lvl*8,dmg=()=>1+Math.floor(P.lvl*.6)+P.sword;
 const darkness=()=>{const l=.5+.5*Math.cos(2*Math.PI*(time/DAY));return clamp((1-l-.3)*1.4,0,.78)};
 const isNight=()=>darkness()>.4;
-function toast(txt,col='#f3ead2'){if(coop.remote()){coop.tell('message',{msg:txt});return}toasts.push({txt,col,t:3})}
+function toast(txt,col='#f3ead2'){if(coop.remote()){coop.tell('message',{msg:txt});return}toasts.push({txt,col,t:SET.notes})}
 function burst(x,y,col,n=8,sp=60){for(let i=0;i<n;i++){const a=rnd()*Math.PI*2,s=sp*(.4+rnd()*.8);parts.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-20,life:.4+rnd()*.4,col,sz:rnd()<.5?2:1})}}
 function ftext(x,y,txt,col){texts.push({x,y,txt,col,life:.8})}
 
 /* ---------- sound ---------- */
-let ac=null,SET={sound:true,music:true,shake:motion,tracker:true};
+let ac=null,musicNow=false,SET={sound:true,music:true,shake:motion,tracker:true,sfx:80,vol:60,night:100,ui:100,notes:3};
 try{Object.assign(SET,JSON.parse(localStorage.getItem('wildmoor.settings')||'{}'))}catch(e){}
 const saveSet=()=>{try{localStorage.setItem('wildmoor.settings',JSON.stringify(SET))}catch(e){}};
+function applyUI(){const z=String(SET.ui/100);for(const id of ['hud','overlay'])document.getElementById(id)?.style.setProperty('zoom',z)}
 function beep(f,d=.08,type='square',v=.05,f2){if(!SET.sound)return;try{ac=ac||new AudioContext();if(ac.state==='suspended')ac.resume();
   const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;o.type=type;o.frequency.setValueAtTime(f,t);if(f2)o.frequency.exponentialRampToValueAtTime(f2,t+d);
-  g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+d)}catch(e){}}
+  v*=(musicNow?SET.vol:SET.sfx)/80;if(v<=.0002)return;g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+d)}catch(e){}}
 const SFX={swing:()=>beep(420,.07,'square',.03,140),hit:()=>beep(180,.1,'square',.06,60),coin:()=>{beep(988,.05,'square',.03);setTimeout(()=>beep(1319,.08,'square',.03),50)},
   hurt:()=>beep(220,.25,'sawtooth',.06,70),kill:()=>beep(300,.18,'triangle',.08,900),lvl:()=>[523,659,784,1047].forEach((f,i)=>setTimeout(()=>beep(f,.12,'square',.04),i*90)),
   chest:()=>[392,523,659,784,988].forEach((f,i)=>setTimeout(()=>beep(f,.1,'triangle',.06),i*70)),dash:()=>beep(600,.12,'sine',.04,200)};
@@ -1040,7 +1042,7 @@ function slide(e,dx,dy,r){
     }
   }
 }
-function hurtPlayer(n,src){if(state!=='play'||react(src)||P.inv>0)return;
+function hurtPlayer(n,src){if(state!=='play'||remoteBusy()||react(src)||P.inv>0)return;
   n=Math.max(1,n-P.armor-(realm.shield?1:0));P.hp-=n;P.inv=1;shake=.25;SFX.hurt();ftext(P.x,P.y-18,'-'+n,'#ff6a4d');
   const a=Math.atan2(P.y-src.y,P.x-src.x);P.kx=Math.cos(a)*170;P.ky=Math.sin(a)*170;burst(P.x,P.y-8,'#ff6a4d',6);
   if(P.hp<=0&&P.ember){
@@ -1052,6 +1054,7 @@ function killMob(m){
   kills++;killsBy[m.type]=(killsBy[m.type]||0)+1;SFX.kill();burst(m.x,m.y-8,m.type==='skel'?'#ece6d6':m.type==='golem'||m.type==='king'?'#8a8478':m.type==='bat'?'#6a4a8a':m.type==='bog'?'#a066d0':'#7ce765',m.d.boss?40:12,m.d.boss?120:70);
   gainXp(m.d.xp,m.x,m.y);
   const n=m.d.boss?12:1;for(let i=0;i<n;i++){const k=rnd();if(k<.72||m.d.boss)drops.push({x:m.x,y:m.y-4,vx:(rnd()-.5)*90,vy:(rnd()-.5)*90,kind:'coin',v:m.d.boss?5:m.type==='golem'?4:m.type==='skel'||m.type==='bog'?2:1,t:0});else if(k<.88)drops.push({x:m.x,y:m.y-4,vx:0,vy:0,kind:'heart',t:0})}
+  if(m.elite){for(let i=0;i<5;i++)drops.push({x:m.x,y:m.y-4,vx:(rnd()-.5)*110,vy:(rnd()-.5)*110,kind:'coin',v:3,t:0});relic(1);toast('Elite '+m.d.name.toLowerCase()+' defeated','#ffcf6a')}
   if(m.d.boss)wonFight(m);
   else if(m.type==='gold'||rnd()<(act(0)?.55:.065))relic(m.type==='gold'?2:act(0)?1:0)
 }
@@ -1076,15 +1079,16 @@ function openChest(c){if(coop.action('chest',chests.indexOf(c))){P.atk=.32;SFX.c
   gainXp(4,c.x,c.y);relic();if(!realm.lootMap&&rnd()<.33){bury();toast("Treasure map found · Kingdom")}persist()}
 function biomeMob(t){const night=isNight();
   if(night&&rnd()<.3)return'bat';
-  if(t===5||t===6)return night&&rnd()<.6?'skel':'bog';
+  if(t===5||t===6)return night&&rnd()<.6?(rnd()<.35?'archer':'skel'):'bog';
   if(t===7||t===8)return'golem';
-  if(t===12)return rnd()<.5?'skel':'slime';
+  if(t===12)return night&&rnd()<.4?'archer':rnd()<.5?'skel':'slime';
   return'slime'}
 function spawn(){
   const max=10+(coop.host()?4*(coop.size()-1):0)+(isNight()?5:0)+Math.floor(corruption()/16);if(mobs.filter(m=>!m.d.boss).length>=max)return;
   for(let k=0;k<8;k++){const a=rnd()*Math.PI*2,d=170+rnd()*90,x=P.x+Math.cos(a)*d,y=P.y+Math.sin(a)*d;
-    if(x<20||y<20||x>MW*T-20||y>MH*T-20)continue;const t=tileAt(x,y);if(SOLID[t])continue;
-    if(Math.hypot(x-camp.x,y-camp.y)<110)continue;mobs.push(mkMob(biomeMob(t),x,y));return}}
+    if(x<20||y<20||x>MW*T-20||y>MH*T-20)continue;const t=tileAt(x,y);if(t<2||SOLID[t]||solid(x,y,7))continue;
+    if(Math.abs(x-P.x)<W/2+24&&Math.abs(y-P.y)<H/2+24||coop.closest({x,y})<150)continue;
+    if(Math.hypot(x-camp.x,y-camp.y)<110)continue;const m=mkMob(biomeMob(t),x,y);if(P.lvl>=3&&rnd()<.07)makeElite(m);mobs.push(m);return}}
 function update(dt){
   titleT+=dt;menuT+=dt;
   if(state==='guide')return;
@@ -1093,7 +1097,7 @@ function update(dt){
   if(state==='menu')return;
   if(!coop.active()&&(state==="play"||state==="dead"))time+=dt;
   for(const t of toasts)t.t-=dt;toasts=toasts.filter(t=>t.t>0).slice(-3);
-  if(state==='map'){if(hit('map')||hit('pause')||hit('ok'))state='play';return}
+  if(state==='map'){if(hit('map')||hit('pause'))state='play';else mapKeys(dt);return}
   if(state==='board'||state==='journal'){if(hit('ok')||pressed.has('KeyL')||hit('use')||hit('close')){state='play';P.atk=.2}return}
   if(state==='shop'){shopKeys(dt);return}
   if(hit('pause')&&state==='play'){openPause();return}
@@ -1129,6 +1133,47 @@ function update(dt){
   }
   if(!coop.active())enemyStep(dt)
 }
+// Ground enemies follow a breadth-first flow field around each hero instead of pushing straight into walls.
+const FLOW_R=22,FLOW_N=FLOW_R*2+1,flowCache=new Map();
+function flowFor(p){
+ const c=cell(p);let f=flowCache.get(p);
+ if(f&&f.c===c&&time-f.t<1.5&&time>=f.t)return f;
+ if(flowCache.size>8)flowCache.clear();
+ const cx0=c%MW,cy0=(c/MW)|0,d=new Int16Array(FLOW_N*FLOW_N).fill(-1),q=[FLOW_R*FLOW_N+FLOW_R];d[q[0]]=0;
+ for(let k=0;k<q.length;k++){
+  const l=q[k],lx=l%FLOW_N,ly=(l/FLOW_N)|0;
+  for(const [ox,oy]of DIRS){
+   const nx=lx+ox,ny=ly+oy;if(nx<0||ny<0||nx>=FLOW_N||ny>=FLOW_N)continue;
+   const nl=ny*FLOW_N+nx;if(d[nl]>=0)continue;
+   const wx=cx0+nx-FLOW_R,wy=cy0+ny-FLOW_R;if(wx<0||wy<0||wx>=MW||wy>=MH||!walkTile(wy*MW+wx))continue;
+   d[nl]=d[l]+1;q.push(nl)
+  }
+ }
+ f={c,cx:cx0,cy:cy0,d,t:time};flowCache.set(p,f);return f
+}
+function steer(m,range){
+ const direct=Math.atan2(P.y-m.y,P.x-m.x);
+ if(range<30)return direct;
+ const f=flowFor(P),lx=(m.x>>4)-f.cx+FLOW_R,ly=(m.y>>4)-f.cy+FLOW_R;
+ if(lx<1||ly<1||lx>=FLOW_N-1||ly>=FLOW_N-1)return direct;
+ const here=f.d[ly*FLOW_N+lx];if(here<0||here<=1)return direct;
+ let best=here,bx=0,by=0;
+ for(const [ox,oy]of [[0,-1],[1,0],[0,1],[-1,0],[1,1],[1,-1],[-1,1],[-1,-1]]){
+  if(ox&&oy&&(f.d[ly*FLOW_N+lx+ox]<0||f.d[(ly+oy)*FLOW_N+lx]<0))continue;
+  const v=f.d[(ly+oy)*FLOW_N+lx+ox];if(v>=0&&v<best){best=v;bx=ox;by=oy}
+ }
+ if(best===here)return direct;
+ const tx=((m.x>>4)+bx)*T+8,ty=((m.y>>4)+by)*T+10;
+ return Math.atan2(ty-m.y,tx-m.x)
+}
+// If a mob keeps trying to move but barely shifts, give it a sidestep so it never grinds against a wall.
+function unjam(m,vx,vy,x0,y0,dt){
+ if(m.d.fly||!(vx||vy))return;
+ const moved=Math.hypot(m.x-x0,m.y-y0),want=Math.hypot(vx,vy)*dt;
+ m.jam=moved<want*.25?(m.jam||0)+dt:Math.max(0,(m.jam||0)-dt);
+ if(m.jam>.8){m.jam=0;const a=rnd()*Math.PI*2;m.kx=Math.cos(a)*90;m.ky=Math.sin(a)*90;m.wt=0}
+}
+const remoteBusy=()=>!!coop.remote()?.busy;
 function enemyStep(dt){
   spawnT-=dt;if(spawnT<=0){spawnT=1.1;coop.spawnForParty()}
   for(const m of mobs)coop.around(m,()=>{const d=m.d;m.t+=dt;m.hurt-=dt;
@@ -1142,12 +1187,14 @@ function enemyStep(dt){
     else if(d.boss&&m.type!=='king'){[vx,vy]=specialAI(m,dt,dist)}
     else if(d.boss&&m.aggro){
       m.st_t-=dt;
-      if(m.st==='chase'){vx=dx/dist*d.spd;vy=dy/dist*d.spd;if(m.st_t<=0){m.st='wind';m.st_t=.6}}
+      kingPhase(m,dt);
+      if(m.st==='chase'){vx=dx/dist*d.spd;vy=dy/dist*d.spd;if(m.st_t<=0){m.st='wind';m.st_t=m.phase>1?.45:.6}}
       else if(m.st==='wind'){if(m.st_t<=0){m.st='charge';m.st_t=.7;m.cx=dx/dist;m.cy=dy/dist;shake=.15}}
-      else if(m.st==='charge'){vx=m.cx*150;vy=m.cy*150;if(rnd()<.5)burst(m.x,m.y,'#8a8478',1,30);if(m.st_t<=0){m.st='chase';m.st_t=2.5+rnd()*1.5}}
+      else if(m.st==='charge'){const sp=m.phase>1?185:150;vx=m.cx*sp;vy=m.cy*sp;if(rnd()<.5)burst(m.x,m.y,'#8a8478',1,30);if(m.st_t<=0){m.st='chase';m.st_t=(m.phase>2?1.8:2.5)+rnd()*1.5;if(m.phase>1)zone(m.x,m.y,44,.7,d.dmg-1,'#ff9a5a')}}
     }else if(m.aggro&&!nearCamp){
-      const a=Math.atan2(dy,dx);
-      if(d.hop){const ph=m.t%1;if(ph<.35){vx=Math.cos(a)*d.spd*2.4;vy=Math.sin(a)*d.spd*2.4}}
+      const a=d.fly?Math.atan2(dy,dx):steer(m,dist);
+      if(tactics(m,d,a,dist,dt)){vx=m.tvx;vy=m.tvy}
+      else if(d.hop){const ph=m.t%1;if(ph<.35){vx=Math.cos(a)*d.spd*2.4;vy=Math.sin(a)*d.spd*2.4}}
       else if(d.fly){const w=Math.sin(m.t*6)*.9;vx=Math.cos(a+w)*d.spd;vy=Math.sin(a+w)*d.spd}
       else{vx=Math.cos(a)*d.spd;vy=Math.sin(a)*d.spd}
     }else{
@@ -1158,7 +1205,11 @@ function enemyStep(dt){
     }
     if(act(0)&&!d.boss){vx*=1.45;vy*=1.45}
     m.moving=!!(vx||vy);m.faceX=vx;m.faceY=vy;
-    move(m,(vx+m.kx)*dt,(vy+m.ky)*dt,d.r,d.fly||m.raid);const kd=Math.pow(.002,dt);m.kx*=kd;m.ky*=kd;
+    if(remoteBusy()&&!d.boss){m.aggro=false}
+    const bx0=m.x,by0=m.y;
+    move(m,(vx+m.kx)*dt,(vy+m.ky)*dt,d.r,d.fly||m.raid);
+    unjam(m,vx,vy,bx0,by0,dt);
+    if(!Number.isFinite(m.x)||!Number.isFinite(m.y)){m.x=bx0;m.y=by0;m.kx=m.ky=0}const kd=Math.pow(.002,dt);m.kx*=kd;m.ky*=kd;
     if(alive&&m.hp>0&&!(m.freeze>0)&&dist<(d.boss?20:11))hurtPlayer(d.dmg+(act(0)?1:0),m)});
   // separation
   for(let i=0;i<mobs.length;i++)for(let j=i+1;j<mobs.length;j++){const a=mobs[i],b=mobs[j],dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1,min=a.d.r+b.d.r+2;
@@ -1190,7 +1241,9 @@ function drawMob(m,ox,oy){
     cx.drawImage(CROWN,Math.round(m.x-ox-10),y-6,20,8);
     glow(x+w/2,y+h*.56,10,'rgba(255,79,20,.32)')
   }
-  if(!d.boss&&m.hp<d.hp){cx.fillStyle='#1b1420';cx.fillRect(x+2,y-3,12,3);cx.fillStyle='#e8433a';cx.fillRect(x+3,y-2,Math.ceil(10*m.hp/d.hp),1)}}
+  if(m.elite){PXF(cx,'#ffcf6a',x+w/2-1,y-9,3,3);glow(x+w/2,y+h*.6,12,'rgba(255,200,80,.35)')}
+  if(m.wind>0&&Math.floor(m.t*10)%2){PXF(cx,'#2a0f1e',x+w/2-2,y-14,5,9);PXF(cx,'#ff5a4a',x+w/2-1,y-13,3,5);PXF(cx,'#ff5a4a',x+w/2-1,y-7,3,2)}
+  const mx=m.max||d.hp;if(!d.boss&&m.hp<mx){cx.fillStyle='#1b1420';cx.fillRect(x+2,y-3,12,3);cx.fillStyle=m.elite?'#ffb33a':'#e8433a';cx.fillRect(x+3,y-2,Math.ceil(10*m.hp/mx),1)}}
 function drawPlayer(ox,oy){
   if(state==='dead')return;
   
@@ -1308,7 +1361,8 @@ function atmosphere(ox,oy,dk){
  }
  }
  if(pin){
-  const dx=pin.x*16+8-P.x,dy=pin.y*16+8-P.y,r=Math.max(1,Math.hypot(dx,dy)/47);
+  const aim=routeAim()||{x:pin.x*16+8,y:pin.y*16+8};
+  const dx=aim.x-P.x,dy=aim.y-P.y,r=Math.max(1,Math.hypot(dx,dy)/47);
   const a=Math.round(P.x-ox+dx/r),b=Math.round(P.y-oy+dy/r);
   for(let j=-4;j<=4;j++){const w=4-Math.abs(j);PXF(cx,'#211a3b',a-w-1,b+j,2*w+3,1);if(w)PXF(cx,'#63faff',a-w+1,b+j,w*2-1,1)}
  }
@@ -1461,10 +1515,13 @@ function render(){
     }
   }
   worldDecor(list,ox,oy);coop.avatars(list,ox,oy);
+  for(const z of zones){const k=1-Math.max(0,z.t)/z.max,zx=Math.round(z.x-ox),zy=Math.round(z.y-oy);
+   cx.save();cx.globalAlpha=.18+.3*k;cx.fillStyle=z.col;cx.beginPath();cx.ellipse(zx,zy,z.r*k,z.r*k*.55,0,0,7);cx.fill();
+   cx.globalAlpha=.85;cx.strokeStyle=z.col;cx.lineWidth=1;cx.beginPath();cx.ellipse(zx,zy,z.r,z.r*.55,0,0,7);cx.stroke();cx.restore()}
   list.sort((a,b)=>a.y-b.y).forEach(e=>e.f());
   for(const p of parts){cx.globalAlpha=clamp(p.life*2.5,0,1);cx.fillStyle=p.col;cx.fillRect(Math.round(p.x-ox),Math.round(p.y-oy),p.sz,p.sz)}cx.globalAlpha=1;
   // lighting
-  const dk=underground()?.63:act(0)?.64:darkness();
+  const dk=(underground()?.63:act(0)?.64:darkness())*SET.night/100;
   if(dk>.02){lg.globalCompositeOperation='source-over';lg.clearRect(0,0,W,H);lg.fillStyle=`rgba(12,14,44,${dk})`;lg.fillRect(0,0,W,H);lg.globalCompositeOperation='destination-out';
     const hole=(x,y,r)=>{const g=lg.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,'rgba(0,0,0,1)');g.addColorStop(.6,'rgba(0,0,0,.7)');g.addColorStop(1,'rgba(0,0,0,0)');lg.fillStyle=g;lg.fillRect(x-r,y-r,r*2,r*2)};
     if(!bossDead&&Math.hypot(boss.x-P.x,boss.y-P.y)<250){
@@ -1494,6 +1551,7 @@ function menuItems(){
  const entry=(l,a,v)=>({l,a,v}),sub=(l,id)=>entry(l,()=>go(id)),ret=entry('Back',back),
  settings=[sub('How to Play','help'),sub('Bestiary','beasts'),sub('Settings','settings')];
  const toggle=(l,k)=>entry(l,()=>{SET[k]=!SET[k];saveSet();toolsUI();lastScreen=''},SET[k]?'On':'Off');
+ const cycle2=(l,k,list,unit,name)=>entry(l,()=>{const i=list.indexOf(SET[k]);SET[k]=list[(i+1)%list.length];saveSet();applyUI();lastScreen='';if(k==='sfx')beep(784,.12,'triangle')},name?name(SET[k]):SET[k]+unit);
  switch(menu.screen){
  case 'main':return [hasSave&&entry('Continue',resume),entry('New Game',()=>hasSave?go('confirm'):startNew()),entry('Play Online',()=>coop.home()),entry('Realms',raids.kickoff),...settings].filter(Boolean);
  case 'inventory':return [...toolNames.map((l,i)=>entry(l,()=>equip(i))),ret];
@@ -1502,7 +1560,7 @@ function menuItems(){
  case 'savedata':return [entry('Export save',exportSave),!coop.active()&&entry('Import save',chooseImport),!coop.active()&&sub('Restore backup','restore'),ret].filter(Boolean);
  case 'import':return [ret,entry('Replace with file',applyImport)];
  case 'restore':return [ret,entry('Load backup',restoreBackup,backupAge())];
- case 'settings':return [toggle('Sound','sound'),toggle('Music','music'),toggle('Screen shake','shake'),toggle('Quest tracker','tracker'),document.fullscreenEnabled&&entry('Fullscreen',toggleFull,document.fullscreenElement?'On':'Off'),!coop.guest()&&sub('Save data','savedata'),ret].filter(Boolean);
+ case 'settings':return [toggle('Sound','sound'),cycle2('Effects volume','sfx',[0,20,40,60,80,100],'%'),toggle('Music','music'),cycle2('Music volume','vol',[0,20,40,60,80,100],'%'),cycle2('Night brightness','night',[100,80,60],'%',v=>({100:'Normal',80:'Brighter',60:'Brightest'})[v]),cycle2('Interface size','ui',[85,100,115,130],'%'),cycle2('Messages stay','notes',[3,5,8],' s'),toggle('Screen shake','shake'),toggle('Quest tracker','tracker'),document.fullscreenEnabled&&entry('Fullscreen',toggleFull,document.fullscreenElement?'On':'Off'),!coop.guest()&&sub('Save data','savedata'),ret].filter(Boolean);
  default:return [ret]
  }
 }
@@ -1558,7 +1616,7 @@ function showPanel(){
      const grid=document.createElement('div');grid.className='bestiary';el.append(grid);
      for(const [k,d]of Object.entries(MOBS)){
        const box=document.createElement('div');box.className='beast';grid.append(box);put(box,d.spr[0]);
-       box.insertAdjacentHTML('beforeend',d.name+'<small>'+d.where+'</small><small>'+d.hp+' HP &nbsp; · &nbsp; '+(Number(killsBy[k])||0)+' defeated</small>')
+       box.insertAdjacentHTML('beforeend',d.name+'<small>'+d.where+'</small><small>'+d.hp+' HP &nbsp; · &nbsp; '+(Number(killsBy[k])||0)+' defeated</small>'+(weakText(k)?'<small>'+weakText(k)+'</small>':''))
      }
    }
    menuItems().forEach((it,i)=>button(el,it.l,()=>activate(it),'row',i,it.v));
@@ -1566,18 +1624,7 @@ function showPanel(){
    heading('You Fell');if(coop.active())paragraph('A friend can stand nearby for two seconds to revive you, or you can return to camp.');else paragraph('Return to camp with full health.<br>You lose '+Math.floor(P.coins/(realm.won.captain?4:2))+' coins.');
    button(el,'Return to Camp',()=>pressed.add('Enter'))
  }else if(state==='map'){
-   el.classList.add('mapview');heading('Island Map');
-   const a=canvas(160,160);a.id='atlas';el.append(a);atlasDirty=true;
-   paragraph(Math.floor(exLand/landCount*100)+'% mapped &nbsp; · &nbsp; '+openedCount()+'/'+chests.length+' chests');
-   const legend=document.createElement('div');legend.className='entry';el.append(legend);
-   for(const [k,l]of [['you','You'],['camp','Camp'],['chest','Chest'],['king','Guardian']]){
-     const span=document.createElement('span'),c=canvas(10,10);symbol(c.getContext('2d'),k,5,5);span.append(c,' '+l);legend.append(span)
-   }
-   const tip=document.createElement('p');el.append(tip);
-   const explain=()=>{tip.textContent=pin?'Waypoint set. Tap it to clear.':'Tap the map to set a waypoint.'};explain();
-   a.onclick=e=>{const r=a.getBoundingClientRect(),x=clamp(Math.floor((e.clientX-r.x)*MW/r.width),0,MW-1),y=clamp(Math.floor((e.clientY-r.y)*MH/r.height),0,MH-1);
-     pin=pin&&Math.hypot(pin.x-x,pin.y-y)<6?null:{x,y};atlasDirty=true;explain();beep(784,.1,'triangle');persist()};
-   button(el,'Close',closePanel)
+   mapPanel(el)
  }else if(state==='shop'){
    shopView(el)
  }else{
@@ -1625,9 +1672,15 @@ function symbol(g,k,x,y){
  if(k==='chest'){r('#ffca46',-2,-2,5,4);r('#92452e',-2,0,5,1);r('#fffac1',0,0)}
  if(k==='pin'){r('#61effc',-2,-2,5,4);r('#61effc',-1,1,2,2)}
  if(k==='ruin'){r('#c1a48c',-2,-2,5,1);r('#c1a48c',-2,-1,1,4);r('#c1a48c',2,-1,1,4)}
+ if(k==='shop'){r('#ffd34a',-2,-2,5,2);r('#e04437',-2,0,5,2);r('#fff1b7',-1,0,1,2);r('#fff1b7',1,0,1,2)}
+ if(k==='survivor'){r('#f4c79e',-1,-2,3,2);r('#8a3a5a',-2,0,5,2);r('#ffdf77',0,-3,1,1)}
+ if(k==='home'){r('#e04437',-2,-1,5,1);r('#e04437',-1,-2,3,1);r('#ffd38a',-2,0,5,2);r('#5a3328',0,1,1,1)}
+ if(k==='x'){for(let j=-2;j<=2;j++){r('#c2392f',j,j);r('#c2392f',j,-j)}}
+ if(k==='won'){r('#47d9ac',-2,-2,5,4);r('#d9fff0',-1,-1,3,1)}
 }
 function chart(){
  if(mmDirty){mm.getContext('2d').putImageData(mmImg,0,0);mmDirty=false}
+ if(state==='map'){drawAtlas();return}
  const big=state==='map',c=$(big?'atlas':'mini'),g=c.getContext('2d'),s=c.width;
  const px=Math.floor(P.x/T),py=Math.floor(P.y/T),x=big?0:px-16,y=big?0:py-16,z=big?1:2;
  g.imageSmoothingEnabled=false;
@@ -1645,6 +1698,165 @@ function chart(){
  if(pin)symbol(g,'pin',clamp((pin.x-x)*z,3,s-4),clamp((pin.y-y)*z,3,s-4));
  atlasDirty=false
 }
+// Cartography • zoomable atlas, location names, obstacle-aware routes, waystones and party pings.
+const mapView={z:1,cx:80,cy:80};
+let route={key:'',path:[],note:'',ok:false},routeT=0;
+const ruinNames=['Bloom','Ember','Gale','Star','Dawn'];
+function placeNames(){
+ const list=[{n:'Camp',o:camp,k:'camp'}];
+ sites.outposts.forEach((o,i)=>list.push({n:realm.saved.includes(i)?people[i]+'’s hamlet':'Abandoned village',o,k:'survivor'}));
+ ruins.forEach((u,i)=>list.push({n:'Ruin of '+ruinNames[i],o:at(u.tx,u.ty),k:'ruin'}));
+ clans.forEach((id,i)=>list.push({n:lands[i],o:waypoints[i],k:realm.won[id]?'won':'king'}));
+ list.push({n:'Waterfall',o:sites.falls,k:'cave'},{n:'Moon altar',o:sites.lantern,k:'shrine'});
+ if(realm.lootMap)list.push({n:'Buried treasure',o:realm.lootMap,k:'x'});
+ return list.filter(p=>p.k==='king'||p.k==='won'||explored[cell(p.o)])
+}
+function waystones(){
+ const list=[{n:'Camp',o:{x:camp.x,y:camp.y+32}}];
+ sites.outposts.forEach((o,i)=>{if(realm.saved.includes(i))list.push({n:people[i]+'’s hamlet',o:{x:o.x,y:o.y+22}})});
+ realm.lit.forEach(i=>{const u=ruins[i];if(u)list.push({n:'Ruin of '+ruinNames[i],o:at(u.tx,u.ty+2)})});
+ if(realm.won.thorn)list.push({n:lands[0],o:{x:sites.thorn.x,y:sites.thorn.y+30}});
+ if(realm.won.king)list.push({n:lands[4],o:{x:boss.x,y:boss.y+30}});
+ return list
+}
+function fastTravel(w){
+ if(mobs.some(m=>m.aggro&&dist(m)<110&&m.hp>0)){say('Enemies are too close to travel.');lastScreen='';toast('Enemies are too close to travel.');return}
+ closePanel();leap(w.o);toast('Travelled to '+w.n,'#8bf3ff')
+}
+function pathBetween(from,goal,water){
+ const prev=new Int32Array(MW*MH).fill(-2),q=[from];prev[from]=-1;
+ const sealed=seals()<5;
+ for(let k=0;k<q.length;k++){
+  const i=q[k];if(i===goal)break;
+  const x=i%MW;
+  for(const j of [x>0?i-1:-1,x<MW-1?i+1:-1,i-MW,i+MW]){
+   if(j<0||j>=MW*MH||prev[j]!==-2)continue;
+   const t=world[j];
+   if(!(walkTile(j)||water&&t<2))continue;
+   if(sealed&&inArea('eclipse',center(j)))continue;
+   prev[j]=i;q.push(j)
+  }
+ }
+ if(prev[goal]===-2)return null;
+ const path=[];for(let i=goal;i>=0;i=prev[i])path.push(i);return path.reverse()
+}
+function planRoute(force){
+ if(!pin){route={key:'',path:[],note:'',ok:false};return}
+ const from=cell(P),goalTile=clamp(pin.y,0,MH-1)*MW+clamp(pin.x,0,MW-1),key=from+':'+goalTile+':'+realm.boat;
+ if(!force&&key===route.key)return;
+ route={key,path:[],note:'',ok:false};
+ const g=center(goalTile);
+ if(inArea('eclipse',g)&&seals()<5){route.note='The Black Isle is sealed · claim five crown seals';return}
+ if(underground(g)&&!underground()){
+  const p=pathBetween(from,cell(sites.falls),realm.boat);
+  route.path=p||[];route.ok=!!p;route.note='Underground · enter behind the waterfall';return
+ }
+ let goal=goalTile;
+ if(!walkTile(goal)&&world[goal]>1){const o=nearestOpen(g.x,g.y,6);if(o)goal=cell(o)}
+ let p=pathBetween(from,goal,false);
+ if(p){route.path=p;route.ok=true;route.note=Math.ceil(p.length)+' tiles on foot';return}
+ p=pathBetween(from,goal,true);
+ if(p){route.path=p;route.ok=realm.boat;route.note=realm.boat?'Sail across the water · '+p.length+' tiles':'Requires a boat · craft one in Kingdom → Forge';return}
+ route.note=world[goalTile]<2?'Open water':'No known route yet'
+}
+function routeAim(){
+ if(!route.ok||route.path.length<2)return null;
+ const here=cell(P);let k=route.path.indexOf(here);if(k<0)k=0;
+ return center(route.path[Math.min(route.path.length-1,k+6)])
+}
+function drawAtlas(){
+ const c=$('atlas');if(!c)return;
+ const g=c.getContext('2d'),S=c.width,z=mapView.z,V=MW/z,px=P.x/T,py=P.y/T;
+ const ox=clamp(mapView.cx-V/2,0,MW-V),oy=clamp(mapView.cy-V/2,0,MH-V),k=S/V;
+ g.imageSmoothingEnabled=false;
+ g.drawImage(PARCH,0,0,Math.min(PARCH.width,S),Math.min(PARCH.height,S),0,0,S,S);
+ g.globalAlpha=.08;g.drawImage(overview,ox,oy,V,V,0,0,S,S);g.globalAlpha=1;
+ g.drawImage(mm,ox,oy,V,V,0,0,S,S);
+ for(let i=0;i<=MW;i+=10){const a=Math.round((i-ox)*k),b=Math.round((i-oy)*k);PXF(g,'#5d334220',a,0,1,S);PXF(g,'#5d334220',0,b,S,1)}
+ const at2=(tx,ty)=>[Math.round((tx-ox)*k),Math.round((ty-oy)*k)];
+ if(route.path.length){
+  g.fillStyle=route.ok?'#1f8fa6':'#b5484a';
+  route.path.forEach((i,n)=>{if(n%2||!explored[i])return;const [a,b]=at2(i%MW+.5,((i/MW)|0)+.5);g.fillRect(a-1,b-1,2,2)})
+ }
+ const dot=(key,tx,ty)=>{const [a,b]=at2(tx+.5,ty+.5);if(a<-4||b<-4||a>S+4||b>S+4)return;symbol(g,key,a,b)};
+ for(const u of ruins)if(explored[u.ty*MW+u.tx])dot('ruin',u.tx,u.ty);
+ for(const h of chests)if(!h.open&&(P.compass||explored[h.ty*MW+h.tx]))dot('chest',h.tx,h.ty);
+ waypoints.forEach((p,i)=>{if(!realm.won[clans[i]]&&(i!==5||seals()===5))dot('king',p.x>>4,p.y>>4)});
+ sites.outposts.forEach((o,i)=>{if(explored[cell(o)])dot(realm.saved.includes(i)?'home':'survivor',o.x>>4,o.y>>4)});
+ if(explored[cell(merch)])dot('shop',(merch.x>>4)+1,merch.y>>4);
+ if(realm.lootMap&&explored[cell(realm.lootMap)])dot('x',realm.lootMap.x>>4,realm.lootMap.y>>4);
+ dot('camp',camp.x>>4,camp.y>>4);
+ coop.map(g,ox,oy,k,true);
+ dot('you',Math.floor(px),Math.floor(py));
+ if(pin){const [a,b]=at2(pin.x+.5,pin.y+.5);symbol(g,'pin',clamp(a,3,S-4),clamp(b,3,S-4))}
+ if(z>=2){
+  g.font='8px Jersey, monospace';g.textAlign='center';g.textBaseline='top';
+  for(const p of placeNames()){
+   const [a,b]=at2((p.o.x>>4)+.5,(p.o.y>>4)+.5);if(a<0||b<0||a>S||b>S)continue;
+   g.fillStyle='#f4e4bde0';const w=g.measureText(p.n).width;g.fillRect(a-w/2-2,b+5,w+4,9);
+   g.fillStyle=p.k==='king'?'#7a1d2e':'#3a2233';g.fillText(p.n,a,b+5)
+  }
+ }
+ atlasDirty=false
+}
+function mapPanel(el){
+ el.classList.add('mapview');
+ const h=document.createElement('h1');h.textContent='Island Map';el.append(h);
+ const a=canvas(320,320);a.id='atlas';el.append(a);
+ const bar=document.createElement('div');bar.className='mapbar';el.append(bar);
+ const zoomTo=z=>{mapView.z=clamp(z,1,4);atlasDirty=true};
+ button(bar,'−',()=>zoomTo(mapView.z/2),'row mini').title='Zoom out';
+ button(bar,'+',()=>zoomTo(mapView.z*2),'row mini').title='Zoom in';
+ button(bar,'Center',()=>{mapView.cx=P.x/T;mapView.cy=P.y/T;atlasDirty=true},'row mini');
+ button(bar,'Clear',()=>{pin=null;planRoute(true);atlasDirty=true;explain();persist()},'row mini');
+ const info=document.createElement('p');info.className='mapinfo';el.append(info);
+ const explain=()=>{planRoute(true);info.textContent=(pin?route.note:(touch?'Tap':'Click')+' to set a waypoint · drag to pan · '+(touch?'long-press':'right-click')+' to ping your party')+'   ·   '+Math.floor(exLand/landCount*100)+'% mapped · '+openedCount()+'/'+chests.length+' chests'};
+ explain();
+ const legend=document.createElement('div');legend.className='legend';el.append(legend);
+ for(const [key,l]of [['you','You'],['camp','Camp'],['shop','Shop'],['chest','Chest'],['king','Guardian'],['ruin','Ruin'],['survivor','Survivor'],['home','Hamlet'],['pin','Waypoint']]){
+  const span=document.createElement('span'),c=canvas(10,10);symbol(c.getContext('2d'),key,5,5);span.append(c,' '+l);legend.append(span)
+ }
+ for(const [t,l]of [[3,'Meadow'],[6,'Forest'],[7,'Hills'],[9,'Mountain'],[11,'Trail'],[1,'Water'],[14,'Snow']]){
+  const span=document.createElement('span'),c=canvas(10,10),rgb=MAPRGB_T[t];PXF(c.getContext('2d'),'rgb('+(t===11?[196,150,92]:rgb).join(',')+')',1,1,8,8);span.append(c,' '+l);legend.append(span)
+ }
+ const ws=waystones();
+ const travel=document.createElement('div');travel.className='travel';el.append(travel);
+ const lbl=document.createElement('span');lbl.textContent='Fast travel';travel.append(lbl);
+ for(const w of ws)button(travel,w.n,()=>fastTravel(w),'row mini');
+ // Pointer: tap sets a waypoint, drag pans, right-click or long-press pings the party.
+ let down=null,press=0;
+ const toTile=e=>{const r=a.getBoundingClientRect(),V=MW/mapView.z,ox=clamp(mapView.cx-V/2,0,MW-V),oy=clamp(mapView.cy-V/2,0,MH-V);
+  return {x:clamp(Math.floor(ox+(e.clientX-r.x)/r.width*V),0,MW-1),y:clamp(Math.floor(oy+(e.clientY-r.y)/r.height*V),0,MH-1)}};
+ const ping=e=>{const t=toTile(e);if(coop.active())coop.ping(t.x*T+8,t.y*T+8);else{pin=t;explain();atlasDirty=true;persist()}};
+ a.onpointerdown=e=>{e.preventDefault();a.setPointerCapture(e.pointerId);down={x:e.clientX,y:e.clientY,cx:mapView.cx,cy:mapView.cy,moved:false,button:e.button};
+  clearTimeout(press);press=setTimeout(()=>{if(down&&!down.moved){down.pinged=true;ping(e)}},550)};
+ a.onpointermove=e=>{if(!down)return;const r=a.getBoundingClientRect(),V=MW/mapView.z,dx=e.clientX-down.x,dy=e.clientY-down.y;
+  if(Math.hypot(dx,dy)>5)down.moved=true;
+  if(down.moved){mapView.cx=clamp(down.cx-dx/r.width*V,V/2,MW-V/2);mapView.cy=clamp(down.cy-dy/r.height*V,V/2,MH-V/2);atlasDirty=true}};
+ a.onpointerup=e=>{clearTimeout(press);if(!down)return;const d=down;down=null;if(d.moved||d.pinged)return;
+  if(d.button===2){ping(e);return}
+  const t=toTile(e);pin=pin&&Math.hypot(pin.x-t.x,pin.y-t.y)<4/mapView.z+1?null:t;explain();atlasDirty=true;beep(784,.1,'triangle');persist()};
+ a.oncontextmenu=e=>e.preventDefault();
+ a.onwheel=e=>{e.preventDefault();zoomTo(mapView.z*(e.deltaY<0?2:.5))};
+ button(el,'Close',closePanel);
+ mapView.cx=mapView.z>1?mapView.cx:80;atlasDirty=true
+}
+function mapKeys(dt){
+ const V=MW/mapView.z,sp=V*dt*.8;
+ if(held('left'))mapView.cx-=sp;if(held('right'))mapView.cx+=sp;if(held('up'))mapView.cy-=sp;if(held('down'))mapView.cy+=sp;
+ mapView.cx=clamp(mapView.cx,V/2,MW-V/2);mapView.cy=clamp(mapView.cy,V/2,MH-V/2);
+ if(pressed.has('Equal')||pressed.has('NumpadAdd'))mapView.z=Math.min(4,mapView.z*2);
+ if(pressed.has('Minus')||pressed.has('NumpadSubtract'))mapView.z=Math.max(1,mapView.z/2);
+ if(pressed.has('KeyC')){mapView.cx=P.x/T;mapView.cy=P.y/T}
+ atlasDirty=true
+}
+// Teammates beyond the screen edge get a coloured arrow pointing toward them.
+function edgeArrow(x,y,col,ox,oy){
+ const sx=x-ox,sy=y-oy-8;if(sx>4&&sy>4&&sx<W-4&&sy<H-4)return;
+ const cx0=W/2,cy0=H/2,a=Math.atan2(sy-cy0,sx-cx0),m=Math.min((W/2-10)/Math.abs(Math.cos(a)||1e-6),(H/2-12)/Math.abs(Math.sin(a)||1e-6));
+ const ax=Math.round(cx0+Math.cos(a)*m),ay=Math.round(cy0+Math.sin(a)*m);
+ for(let j=0;j<6;j++){const w=6-j,bx=Math.round(ax-Math.cos(a)*j*1.2),by=Math.round(ay-Math.sin(a)*j*1.2);PXF(cx,'#1a1228',bx-w/2-1,by-w/2-1,w+2,w+2);PXF(cx,col,bx-w/2,by-w/2,w,w)}
+}
 function drawHUD(){
  refreshGear();
  const day=(isNight()?'Night ':'Day ')+(Math.floor((time+DAY*.25)/DAY)+1);
@@ -1661,9 +1873,10 @@ function drawHUD(){
    $('day').replaceChildren(sprite(isNight()?'moon':'sun'),day)
  }
  chart();
+ {const ns=coop.status();let nb=$('netbadge');if(!nb){nb=document.createElement('div');nb.id='netbadge';$('hud').append(nb)}const nt=ns?ns.label:'';if(nb.textContent!==nt){nb.textContent=nt;nb.className=ns?ns.tone:''}}
  {let b=$('savebadge');if(!b){b=document.createElement('div');b.id='savebadge';$('hud').append(b)}const txt=!storageOK?'Not saving':savedFlash>0?'Saved':'';if(b.textContent!==txt)b.textContent=txt;b.classList.toggle('bad',!storageOK)}
  const k=mobs.find(m=>m.d.boss&&m.aggro&&dist(m)<240);
- $('bossbar').hidden=!!(!k);$('hints').hidden=!!k;if(k){const bar=$('bossbar');bar.firstChild.nodeValue=k.d.name;bar.lastElementChild.max=k.d.hp;bar.lastElementChild.value=k.hp}
+ $('bossbar').hidden=!!(!k);$('hints').hidden=!!k;if(k){const bar=$('bossbar');bar.firstChild.nodeValue=k.d.name;bar.lastElementChild.max=k.max||k.d.hp;bar.lastElementChild.value=k.hp;if(k.phase>1)bar.firstChild.nodeValue=k.d.name+' · Phase '+k.phase}
  const msg=toasts.map(o=>o.txt).join('|');
  if(msg!==noticeStamp){noticeStamp=msg;$('notes').replaceChildren();for(const o of toasts){const div=document.createElement('div');div.textContent=o.txt;div.style.color=o.col;$('notes').append(div)}}
  const near=(a,d=26)=>Math.hypot(a.x-P.x,a.y-P.y)<d;
@@ -1671,6 +1884,7 @@ function drawHUD(){
  const action=near(board)?'Quest board':near(merch)?'Shop':chests.some(c=>!c.open&&near(c,22))?'Open chest':can?(r.kind===1?'Chop tree':'Mine rock'):r&&!mobs.some(m=>Math.hypot(m.x-P.x,m.y-P.y)<40)?'Equip '+toolNames[r.kind]:'';
  $('alert').hidden=!action;
   if(action){const prompt=(touch?'Tap':action.startsWith('Equip')?String(r.kind):action==='Chop tree'||action==='Mine rock'?'Space':'E')+'  ·  '+action;if($('alert').textContent!==prompt)$('alert').textContent=prompt}
+ planRoute();
  if(pin&&Math.hypot(pin.x-P.x/T,pin.y-P.y/T)<1.5){pin=null;toast('Waypoint reached','#83ffdd')}
  realmUI();
 }
@@ -2130,6 +2344,7 @@ function wonFight(m){
 function ring(x,y,r,color,life=.32){rings.push({x,y,r,color,life,total:life})}
 function harm(m,n,kind='hit',angle=0,critical=false){
  if(m.hp<=0)return;
+ const mult=(WEAK[m.type]||{})[kind]||1;if(mult!==1){n=Math.max(1,Math.round(n*mult));ftext(m.x,m.y-28,mult>1?'Weak!':'Resist','#ffb0a0')}
  m.hp-=n;m.hurt=.12;m.aggro=true;
  const kb=m.d.boss?18:kind==='hammer'?165:65;m.kx=Math.cos(angle)*kb;m.ky=Math.sin(angle)*kb;
  if(kind==='ice')m.freeze=m.d.boss?.38:1.75;
@@ -2213,7 +2428,58 @@ function specialAI(m,dt,d){
  const drift=['captain','drake','eclipse'].includes(id)&&d<75?1.67:id==='serpent'?Math.sin(time*6)*.9:0;
  return[Math.cos(a+drift)*speed,Math.sin(a+drift)*speed]
 }
+// Combat tactics • telegraphed lunges, ranged volleys, elite slams, guardian phases and elemental weaknesses.
+const WEAK={bog:{fire:1.5},thorn:{fire:1.5,ice:.7},skel:{hammer:1.6,arrow:.7},archer:{hammer:1.6,arrow:.7},golem:{hammer:1.5,arrow:.6,pierce:.6},
+ king:{hammer:1.3,arrow:.7},bat:{arrow:1.6},frost:{fire:1.5,ice:.4},drake:{ice:1.5,fire:.4},serpent:{hammer:1.4},captain:{ice:1.3},eclipse:{fire:.8}};
+const weakText=t=>{const w=WEAK[t];if(!w)return '';const a=Object.entries(w);const up=a.filter(e=>e[1]>1).map(e=>e[0]),dn=a.filter(e=>e[1]<1).map(e=>e[0]);
+ return (up.length?'Weak: '+up.join(', '):'')+(up.length&&dn.length?' · ':'')+(dn.length?'Resists: '+dn.join(', '):'')};
+let zones=[];
+function zone(x,y,r,t,dmg,col){zones.push({x,y,r,t,max:t,dmg:Math.max(1,dmg),col})}
+function makeElite(m){m.elite=true;m.max=m.hp=Math.round(m.d.hp*2.6);m.slamCD=2+rnd()*2}
+function tactics(m,d,a,range,dt){
+ m.cd=(m.cd??1+rnd())-dt;
+ if(m.elite){m.slamCD-=dt;if(m.slamCD<=0&&range<60){m.slamCD=4.2;zone(m.x,m.y,34,.85,d.dmg+1,'#ffcf6a')}}
+ if(m.lunge>0){m.lunge-=dt;m.tvx=m.lx*150;m.tvy=m.ly*150;return true}
+ if(m.wind>0){
+  m.wind-=dt;m.tvx=m.tvy=0;
+  if(m.wind<=0){
+   m.tvx=m.tvy=0;
+   if(d.ranged){const b=Math.atan2(P.y-m.y,P.x-m.x);projectile(m,b,118,'bolt',d.dmg+(m.elite?1:0),true,2.4);if(m.elite){projectile(m,b-.25,118,'bolt',d.dmg,true,2.4);projectile(m,b+.25,118,'bolt',d.dmg,true,2.4)}m.cd=2.2+rnd()}
+   else{m.lunge=.26;m.lx=Math.cos(a);m.ly=Math.sin(a);m.cd=2.4+rnd()}
+  }
+  return true
+ }
+ if(d.ranged){
+  const sp=d.spd*(m.elite?1.15:1),want=range<60?-1:range>100?1:0,side=Math.sin(m.t*1.3)>0?1:-1;
+  m.tvx=Math.cos(a)*sp*want+Math.cos(a+Math.PI/2)*sp*.45*side;m.tvy=Math.sin(a)*sp*want+Math.sin(a+Math.PI/2)*sp*.45*side;
+  if(m.cd<=0&&range<170){m.wind=.6;m.aim=Math.atan2(P.y-m.y,P.x-m.x)}
+  return true
+ }
+ if(m.type==='skel'&&m.cd<=0&&range<46&&range>14){m.wind=.42;m.tvx=m.tvy=0;return true}
+ if(m.elite){const sp=d.spd*1.15;if(!d.hop){m.tvx=Math.cos(a)*sp;m.tvy=Math.sin(a)*sp;return true}}
+ return false
+}
+function kingPhase(m,dt){
+ const ph=m.hp<m.max*.34?3:m.hp<m.max*.67?2:1;
+ if(ph>(m.phase||1)){m.phase=ph;shake=.4;toast(ph===2?'The Golem King grows furious!':'The Golem King calls down the mountain!','#ff9a5a');SFX.hurt()}
+ if((m.phase||1)<3)return;
+ m.rockT=(m.rockT??1.5)-dt;
+ if(m.rockT<=0){
+  m.rockT=2.6;
+  for(let k=0;k<3;k++){const a=rnd()*Math.PI*2,r=k?20+rnd()*40:0;zone(P.x+Math.cos(a)*r,P.y+Math.sin(a)*r,15,.95,3,'#d29a6a')}
+  if(mobs.filter(o=>o.type==='golem'&&dist(o,m)<160).length<2&&rnd()<.5){const g=mkMob('golem',m.x+30,m.y+10);if(!solid(g.x,g.y,6)){g.aggro=true;mobs.push(g)}}
+ }
+}
+function zoneTick(dt){
+ for(const z of zones){
+  z.t-=dt;
+  if(z.t<=0&&!z.done){z.done=true;ring(z.x,z.y-4,z.r,z.col,.3);burst(z.x,z.y-4,z.col,10,60);
+   coop.around(z,()=>{if(Math.hypot(P.x-z.x,P.y-z.y)<z.r+4)hurtPlayer(z.dmg,z)})}
+ }
+ zones=zones.filter(z=>z.t>-.05)
+}
 function fightTick(dt){
+ zoneTick(dt);
  for(const s of shots){
    s.x+=s.vx*dt;s.y+=s.vy*dt;s.t-=dt;
    if(s.enemy){
@@ -2950,7 +3216,7 @@ function noiseWind(freq,len,amp){
    const a=windBuf.getChannelData(0);for(let i=0;i<a.length;i++)a[i]=rnd()*2-1
  }
  const src=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain(),t=ac.currentTime;
- src.buffer=windBuf;f.type='lowpass';f.frequency.value=freq;f.Q.value=1;
+ amp*=SET.sfx/80;if(amp<=.0002)return;src.buffer=windBuf;f.type='lowpass';f.frequency.value=freq;f.Q.value=1;
  g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(amp,t+len*.22);g.gain.exponentialRampToValueAtTime(.0001,t+len);
  src.connect(f).connect(g).connect(ac.destination);src.start(t);src.stop(t+len)
 }
@@ -2972,6 +3238,10 @@ function melody(dt){
    else if(!isNight()&&region<2){beep(1350,.15,'sine',.014,2030);setTimeout(()=>beep(1850,.24,'sine',.009,1220),165)}
  }
  if(!SET.music)return;
+ musicNow=true;try{melodyNotes(dt)}finally{musicNow=false}
+}
+function melodyNotes(dt){
+ const region=inGame?biome():0;
  const mode=state==='play'&&mobs.some(m=>m.d.boss&&m.aggro)?8:state==='play'&&mobs.some(m=>m.aggro&&dist(m)<80)?7:region===0&&isNight()?9:region;
  if(song!==mode){beat=0;noteT=.06;song=mode}
  if((noteT-=dt)>0)return;
@@ -3742,8 +4012,8 @@ const raids=(()=>{
   if(SET.music&&SET.sound&&!document.hidden&&(beatClock-=dt)<=0){
    beatClock=s.wave===3?.19:.29;const i=stepMusic++%16;
    const n=[43,45,38][s.lvl]+[0,7,12,7,3,10,15,10,5,12,17,12,3,10,7,3][i];
-   beep(440*2**((n-69)/12),.45,'triangle',.023);
-   if(!(i%4))beep(90,.24,'sine',.048,37)
+   musicNow=true;beep(440*2**((n-69)/12),.45,'triangle',.023);
+   if(!(i%4))beep(90,.24,'sine',.048,37);musicNow=false
   }
  }
  window.addEventListener('keydown',e=>{
@@ -3812,6 +4082,8 @@ const coop=(()=>{
  const panel=document.createElement('section');panel.id='islandParty';panel.hidden=true;document.body.append(panel);
  const tab=document.createElement('button');tab.id='partyTab';tab.className='plate step';tab.hidden=true;document.body.append(tab);
  let net=null,upstream=null,hosting=false,running=false,visible=false,me=0,name='',code='',epoch=0,deadline=0,notice='',phase='',openRoom=true;
+ // Reconnection, latency and host permissions.
+ const held=new Map();let token='';let rejoining=0,rtt=0,heard=0,rttTimer=0,guestSpend=true;
  const slots=new Map(),channels=new Set(),animations=new Map();
  let packTimer=0,outTimer=0,sharedStamp='',lastWorld=null,mapWas=null,remoteSeat=null,beforeJoin=null,restoring=false,inviteHash='',trail=0;
  const teamKeys=['coins','potions','xp','lvl','maxHp','sword','armor','boots','lantern','hcb',...extraWares.map(w=>w.key)];
@@ -3866,7 +4138,7 @@ const coop=(()=>{
   for(const ch of channels)try{ch.close()}catch{}
   channels.clear();slots.clear();animations.clear();
   if(net)net.destroy();net=null;upstream=null;
-  sharedStamp='';lastWorld=null;mapWas=null;remoteSeat=null;openRoom=true;tab.hidden=true;running=false;hosting=false;me=0;
+  sharedStamp='';lastWorld=null;mapWas=null;remoteSeat=null;openRoom=true;tab.hidden=true;running=false;hosting=false;me=0;held.clear();rejoining=0;rtt=0;guestSpend=true;
   packTimer=outTimer=0;notice=''
  }
  function exit(msg){
@@ -3901,7 +4173,7 @@ const coop=(()=>{
    put(cell,costumes[i][0][0]);
    const col=div(cell,'');
    div(col,'',slot?slot.name:'Open seat');
-   div(col,'rsmall',slot?(i===0?'Host':i===me?'You':labels[i]):'Waiting');
+   div(col,'rsmall',slot?(i===0?'Host':(i===me?'You':labels[i])+(hosting&&slot.rtt?' · '+slot.rtt+' ms':!hosting&&i===me&&rtt?' · '+rtt+' ms':'')):'Waiting');
    if(hosting&&i!==0&&slot)button(cell,'×',()=>{send(slot.ch,{k:'reject',reason:'Removed by the host.'});setTimeout(()=>slot.ch.close(),250)},'kick').title='Remove '+slot.name
   }
   const line=div(c,'rrow');const field=node(line,'input','rin codeInput');field.readOnly=true;field.value=code.slice(0,5)+'-'+code.slice(5);field.onclick=()=>field.select();field.setAttribute('aria-label','Island code');
@@ -3913,7 +4185,8 @@ const coop=(()=>{
   if(relayTarget)div(c,'rsmall','Bridge mode · Friends need the full invite link.');
   if(running){
    const group=div(c,'rrow');button(group,'Rally here',()=>ping(P.x,P.y));
-   if(hosting)button(group,openRoom?'Lock room':'Unlock room',()=>{openRoom=!openRoom;roster()})
+   if(hosting)button(group,openRoom?'Lock room':'Unlock room',()=>{openRoom=!openRoom;roster()});
+   if(hosting)button(group,guestSpend?'Guests may spend: on':'Guests may spend: off',()=>{guestSpend=!guestSpend;cast({k:'rights',spend:guestSpend});room()}).title='Whether guests can buy, build and craft with the shared purse'
   }
   div(c,'rsmall',running?'Colored dots show your party on the map. Rally to mark your location for everyone.':hosting?'Friends can join before or after you start. Keep this tab active.':'Connected. Waiting for the host to start the island.');
   div(c,'rerror',notice).id='islandNotice';
@@ -3926,7 +4199,7 @@ const coop=(()=>{
  }
  function begin(alias,key){
   name=clean(alias)||'Traveler';try{localStorage.setItem('wm.hero',name)}catch{}
-  closeNetwork();hosting=!key;code=key||randomCode(10);phase='waiting';
+  closeNetwork();hosting=!key;code=key||randomCode(10);phase='waiting';token=randomCode(16);
   const c=shell(hosting?'Opening your island':'Joining the island','WILDMOOR   /   ONLINE CO-OP');
   div(c,'rintro','Connecting to the party…').id='islandNotice';button(c,'Cancel',()=>{closeNetwork();home()});
   const version=epoch;
@@ -3955,9 +4228,9 @@ const coop=(()=>{
  }
  function wire(ch,version,joining){
   if(!ch)return;
-  channels.add(ch);let assigned=null;
+  channels.add(ch);let assigned=null,dropped=false;
   const timer=setTimeout(()=>{if(assigned===null&&epoch===version)ch.close()},28000);
-  ch.on('open',()=>{if(joining&&version===epoch){upstream=ch;send(ch,{k:'hello',name})}});
+  ch.on('open',()=>{if(joining&&version===epoch){upstream=ch;send(ch,{k:'hello',name,token})}});
   ch.on('data',d=>{
    if(epoch!==version||!d||typeof d!=='object')return;
    if(joining){
@@ -3968,27 +4241,53 @@ const coop=(()=>{
      const was=phase==='waiting';slots.clear();
      for(const u of d.list)slots.set(u.id,{id:u.id,name:clean(u.name)});
      if(visible||was)room()
-    }else if(d.k==='start')receiveStart(d);
+    }else if(d.k==='start'){if(rejoining)resumeAfterDrop(d);else receiveStart(d)}
     else if(running)receive(d);
     return
    }
    if(assigned===null){
     if(d.k!=='hello')return;
     if(!openRoom||slots.size>=4){send(ch,{k:'reject',reason:openRoom?'The party is full.':'This party is locked.'});setTimeout(()=>ch.close(),350);return}
-    assigned=[1,2,3].find(i=>!slots.has(i));clearTimeout(timer);
-    const seat={id:assigned,name:clean(d.name)||'Traveler',ch,parry:0,ready:0,nextGuard:0,weapon:0,equipped:0};
-    slots.set(assigned,seat);send(ch,{k:'accepted',id:assigned});roster();if(running)welcome(seat);
+    const back=typeof d.token==='string'?held.get(d.token):null,same=back&&!slots.has(back.id);
+    if(back)held.delete(d.token);
+    assigned=same?back.id:[1,2,3].find(i=>!slots.has(i));clearTimeout(timer);
+    const seat={id:assigned,name:clean(d.name)||'Traveler',ch,parry:0,ready:0,nextGuard:0,weapon:same?back.weapon:0,equipped:same?back.equipped:0,token:typeof d.token==='string'?d.token.slice(0,24):''};
+    slots.set(assigned,seat);send(ch,{k:'accepted',id:assigned});roster();if(running)welcome(seat,same?back.p:null);
     return
    }
    const seat=slots.get(assigned);if(running&&seat&&seat.ch===ch)handle(seat,d)
   });
   function drop(){
    clearTimeout(timer);channels.delete(ch);if(version!==epoch)return;
-   if(joining){exit('The host disconnected. Your own island is unchanged.');return}
+   if(joining){if(dropped)return;dropped=true;if(running&&(assigned!==null||rejoining))reconnect(version);else exit('The host disconnected. Your own island is unchanged.');return}
    const seat=slots.get(assigned);
-   if(seat&&seat.ch===ch){slots.delete(assigned);if(running)toast(seat.name+' left the island');roster()}
+   if(seat&&seat.ch===ch){
+    slots.delete(assigned);
+    if(running&&seat.token&&seat.p){held.set(seat.token,{id:seat.id,p:seat.p,weapon:seat.weapon,equipped:seat.equipped,until:performance.now()+90000});toast(seat.name+' lost connection · seat held for 90 s')}
+    else if(running)toast(seat.name+' left the island');
+    roster()
+   }
   }
   ch.on('close',drop);ch.on('error',drop)
+ }
+ function reconnect(version){
+  rejoining++;upstream=null;
+  if(rejoining>6){rejoining=0;exit('Lost the connection to the host. Your own island is unchanged.');return}
+  toast(rejoining===1?'Connection lost · reconnecting…':'Reconnecting… (try '+rejoining+' of 6)','#ffcf6a');
+  setTimeout(()=>{
+   if(version!==epoch||!running)return;
+   try{
+    if(!net||net.destroyed){exit('Lost the connection to the host. Your own island is unchanged.');return}
+    if(net.disconnected)net.reconnect();
+    wire(net.connect(idOf(code),{reliable:true,serialization:'binary'}),version,true)
+   }catch{reconnect(version)}
+  },rejoining===1?800:2500)
+ }
+ function resumeAfterDrop(d){
+  rejoining=0;const was=state;newGame(d.d);P.x=d.x;P.y=d.y;P.inv=2;P.kx=P.ky=0;
+  if(Number.isFinite(d.hp)&&d.hp>0)P.hp=d.hp;
+  d.tiles.forEach((t,i)=>{if(t!==world[i])paintTile(i,t)});
+  resume();lastScreen='';hudStamp='';toast('Reconnected to the party','#8bf3ff')
  }
  function launch(){
   if(!inGame){if(hasSave)resume();else startNew()}
@@ -3997,14 +4296,17 @@ const coop=(()=>{
   for(const u of slots.values())if(u.id)welcome(u);
   toast('Open world · invite friends with Party')
  }
- function welcome(u){
+ function welcome(u,kept){
   const home=P;
-  u.p={...P,hp:P.maxHp,inv:2,kx:0,ky:0,dash:0,atk:0,anim:0,swing:0,moving:false};
-  for(const k of teamKeys)Object.defineProperty(u.p,k,{enumerable:true,get:()=>home[k],set:v=>home[k]=v});
-  const [dx,dy]=[[0,0],[-34,8],[34,8],[0,35]][u.id];
-  if(canWalk(P.x+dx,P.y+dy,5)){u.p.x+=dx;u.p.y+=dy}
-  send(u.ch,{k:'start',d:save(),x:u.p.x,y:u.p.y,tiles:Array.from(world)});
-  send(u.ch,common());send(u.ch,snapshot());toast(u.name+' joined the island',tint(u.id))
+  if(kept){u.p=kept;u.p.inv=2}
+  else{
+   u.p={...P,hp:P.maxHp,inv:2,kx:0,ky:0,dash:0,atk:0,anim:0,swing:0,moving:false};
+   for(const k of teamKeys)Object.defineProperty(u.p,k,{enumerable:true,get:()=>home[k],set:v=>home[k]=v});
+   const [dx,dy]=[[0,0],[-34,8],[34,8],[0,35]][u.id];
+   if(canWalk(P.x+dx,P.y+dy,5)){u.p.x+=dx;u.p.y+=dy}
+  }
+  send(u.ch,{k:'start',d:save(),x:u.p.x,y:u.p.y,hp:u.p.hp,tiles:Array.from(world)});
+  send(u.ch,common());send(u.ch,snapshot());send(u.ch,{k:'rights',spend:guestSpend});toast(u.name+(kept?' reconnected':' joined the island'),tint(u.id))
  }
  function receiveStart(d){
   if(running)return;
@@ -4023,7 +4325,7 @@ const coop=(()=>{
   if(!guest())return false;
   send(upstream,{k:'action',op,arg,pose:pose(P)});return true
  }
- function pose(p){return {x:p.x,y:p.y,dir:p.dir,moving:p.moving,anim:p.anim,dash:p.dash,swing:p.swing,weapon:realm.weapon,equipped,guard:parry}}
+ function pose(p){return {busy:state!=='play'&&state!=='dead'&&state!=='build',x:p.x,y:p.y,dir:p.dir,moving:p.moving,anim:p.anim,dash:p.dash,swing:p.swing,weapon:realm.weapon,equipped,guard:parry}}
  function common(){
   const rx={...realm,page:null,bossHP:{},weapon:0,clock:0};
   rx.town=realm.town.map(({wait,...h})=>h);
@@ -4033,7 +4335,7 @@ const coop=(()=>{
   const actors=[...slots.values()].filter(u=>u.p).map(u=>{
    const p=u.p;return {id:u.id,x:p.x,y:p.y,dir:p.dir,hp:p.hp,moving:p.moving,anim:p.anim,dash:p.dash,swing:p.swing,weapon:u.id?u.weapon:realm.weapon,slot:u.id?u.equipped:equipped,inv:p.inv}
   });
-  return {k:'frame',actors,time,petObj,roamer,shots:shots.map(({seen,...o})=>o),rings,drops,texts:texts.slice(-22),mobs:mobs.map(m=>[m.type,m.x,m.y,m.hp,m.hurt,m.t,m.st,m.aggro,m.moving,m.freeze||0,m.special||0])}
+  return {k:'frame',actors,time,petObj,roamer,shots:shots.map(({seen,...o})=>o),rings,drops,texts:texts.slice(-22),zones:zones.map(z=>[z.x|0,z.y|0,z.r,+z.t.toFixed(2),z.max,z.col]),mobs:mobs.map(m=>[m.type,m.x,m.y,m.hp,m.hurt,m.t,m.st,m.aggro,m.moving,m.freeze||0,m.special||0,m.max||m.d.hp,m.elite?1:0,Math.max(0,m.wind||0),m.phase||1])}
  }
  function transmit(){
   if(slots.size<2)return;
@@ -4049,7 +4351,7 @@ const coop=(()=>{
   if(!d||!Number.isFinite(d.x)||!Number.isFinite(d.y)||u.p.hp<=0)return;
   const p=u.p;
   if(canWalk(d.x,d.y,5)){p.x=d.x;p.y=d.y}
-  p.dir=clamp(d.dir|0,0,3);p.moving=!!d.moving;p.anim=d.anim|0;
+  p.dir=clamp(d.dir|0,0,3);p.moving=!!d.moving;p.anim=d.anim|0;u.busy=!!d.busy;
   p.dash=clamp(Number(d.dash)||0,0,.22);p.swing=clamp(Number(d.swing)||0,0,.2);
   u.weapon=Object.hasOwn(realm.best,d.weapon|0)?d.weapon|0:0;u.equipped=clamp(d.equipped|0,0,2);
   if(d.guard>0&&time>=u.nextGuard){u.parry=realm.shield?.34:.21;u.nextGuard=time+1.1}
@@ -4067,12 +4369,14 @@ const coop=(()=>{
   }
  }
  function handle(u,d){
+  if(d.k==='rtt'){send(u.ch,{k:'rtt',t:d.t});u.rtt=clamp(d.last|0,0,9999);return}
   updatePose(u,d.pose);
   if(d.k!=='action')return;
   const {op,arg}=d;
-  if(op==='ping'){ping(u.p.x,u.p.y,u.id);return}
+  if(op==='ping'){const o=Array.isArray(arg)&&Number.isFinite(arg[0])&&Number.isFinite(arg[1])?{x:clamp(arg[0],0,MW*T),y:clamp(arg[1],0,MH*T)}:u.p;ping(o.x,o.y,u.id);return}
   if(op==='respawn'&&u.p.hp<=0){Object.assign(u.p,{hp:P.maxHp,x:camp.x,y:camp.y+32,inv:2});send(u.ch,{k:'warp',x:u.p.x,y:u.p.y});return}
   if(u.p.hp<=0)return;
+  if(!guestSpend&&['buy','build','craft','card'].includes(op)){send(u.ch,{k:'message',msg:'The host has paused guest spending and building.'});return}
   asPlayer(u,()=>{
    if(op==='strike'&&u.ready<=time){
     if(!equipped)attack(clamp(Number(arg)||.01,.01,1));
@@ -4126,7 +4430,8 @@ const coop=(()=>{
   if(d.k==='tiles'){for(let i=0;i<d.patch.length;i+=2)paintTile(d.patch[i],d.patch[i+1]);return}
   if(d.k==='frame'){
    time=d.time;shots=d.shots;petObj=d.petObj;roamer=d.roamer;drops=d.drops;texts=d.texts;rings=d.rings;
-   mobs=d.mobs.map(([type,x,y,hp,hurt,t,st,aggro,moving,freeze,special])=>({type,d:MOBS[type],x,y,hp,hurt,t,st,aggro,moving,freeze,special}));
+   mobs=d.mobs.filter(a=>MOBS[a[0]]).map(([type,x,y,hp,hurt,t,st,aggro,moving,freeze,special,max,elite,wind,phase])=>({type,d:MOBS[type],x,y,hp,hurt,t,st,aggro,moving,freeze,special,max,elite:!!elite,wind,phase}));
+   if(Array.isArray(d.zones))zones=d.zones.map(([x,y,r,t,max,col])=>({x,y,r,t,max,col,done:true,remote:true}));
    for(const o of d.actors){
     const u=slots.get(o.id);if(!u)continue;
     if(o.id===me){
@@ -4138,6 +4443,9 @@ const coop=(()=>{
    }
    return
   }
+  heard=performance.now();
+  if(d.k==='rtt'){rtt=Math.round(performance.now()-d.t);return}
+  if(d.k==='rights'){guestSpend=!!d.spend;return}
   if(d.k==='message')toast(d.msg);
   if(d.k==='guide'){openGuide(d.tab);say(d.msg)}
   if(d.k==='quest'){boardMsg=Array.isArray(d.msg)?d.msg.map(v=>String(v).replace(/[<>&]/g,'')):[];if(state==='board')lastScreen=''}
@@ -4155,7 +4463,7 @@ const coop=(()=>{
   toast(msg,'#83f9ff');if(visible)note(msg);beep(855,.16,'triangle')
  }
  function ping(x,y,id=me){
-  if(guest())action('ping');else{const data={k:'ping',x,y,id};cast(data);applyPing(data)}
+  if(guest())action('ping',[x,y]);else{const data={k:'ping',x,y,id};cast(data);applyPing(data)}
   if(id===me)note('Rally marker sent to your party.')
  }
  function nearest(o){
@@ -4179,6 +4487,7 @@ const coop=(()=>{
  function update(dt){
   refreshTab();if(!running)return;
   if(host()){
+   for(const [k,v]of held)if(performance.now()>v.until)held.delete(k);
    for(const u of slots.values()){
     if(!u.id)continue;
     u.p.inv-=dt;u.parry-=dt;
@@ -4199,6 +4508,7 @@ const coop=(()=>{
   }else{
    packTimer+=dt;
    if(packTimer>=.05){packTimer=0;send(upstream,{k:'pose',pose:pose(P)})}
+   rttTimer+=dt;if(rttTimer>=2){rttTimer=0;send(upstream,{k:'rtt',t:performance.now(),last:rtt})}
   }
  }
  function avatars(list,ox,oy){
@@ -4208,7 +4518,7 @@ const coop=(()=>{
    const p=u.p,col=tint(u.id);let a=animations.get(u.id);
    if(!a||dist(a,p)>66){a={x:p.x,y:p.y};animations.set(u.id,a)}
    a.x=lerp(a.x,p.x,.46);a.y=lerp(a.y,p.y,.46);
-   if(Math.abs(a.x-P.x)>W||Math.abs(a.y-P.y)>H)continue;
+   if(Math.abs(a.x-P.x)>W/2||Math.abs(a.y-P.y)>H/2){list.push({y:1e9,f:()=>edgeArrow(a.x,a.y,col,ox,oy)});if(Math.abs(a.x-P.x)>W||Math.abs(a.y-P.y)>H)continue}
    const x=Math.round(a.x-ox),y=Math.round(a.y-oy);
    list.push({y:a.y,f:()=>{
     cx.save();oval(x,y,9,3,'#120c284a');
@@ -4247,16 +4557,26 @@ const coop=(()=>{
   if(e.code==='Escape'){e.preventDefault();if(phase==='room'&&running)hide();else if(phase==='home')hide();else{closeNetwork();home()}}
  },true);
  addEventListener('pagehide',()=>{if(net){if(host())persist();closeNetwork()}});
- return {guest,host,remote:()=>remoteSeat,active:()=>running,visible:()=>visible,home,room,exit,hide,action,update,around,keep,spawnForParty,avatars,map,cardHook,startInvite,
+ function status(){if(!running)return null;if(host())return {label:'Hosting · '+slots.size+'/4',tone:'ok'};
+  if(rejoining)return {label:'Reconnecting…',tone:'bad'};
+  if(performance.now()-heard>4000)return {label:'Host not responding',tone:'bad'};
+  return {label:rtt?rtt+' ms':'Connected',tone:rtt>250?'warn':'ok'}}
+ const debug={drop:()=>{try{upstream?.close()}catch{}},seats:()=>[...slots.values()].map(u=>({id:u.id,name:u.name,x:u.p?.x,y:u.p?.y,rtt:u.rtt||0})),rtt:()=>rtt,code:()=>code,spend:v=>{if(v!==undefined&&hosting){guestSpend=!!v;cast({k:'rights',spend:guestSpend})}return guestSpend}};
+ return {debug,status,guest,host,remote:()=>remoteSeat,active:()=>running,visible:()=>visible,home,room,exit,hide,action,update,around,keep,spawnForParty,avatars,map,cardHook,startInvite,
   tell:(k,params)=>{if(remoteSeat)send(remoteSeat.ch,{k,...params})},
-  notice:(msg)=>cast({k:'message',msg}),size:()=>slots.size};
+  closest:o=>{if(!running)return dist(o);let n=Infinity;for(const u of slots.values())if(u.p&&u.p.hp>0)n=Math.min(n,dist(o,u.p));return n},
+  notice:(msg)=>cast({k:'message',msg}),ping,size:()=>slots.size};
 })();
 
 // Read-only hooks for the automated tests in tests/. They never run unless a test calls them.
 window.__wm={
  island:seed=>{newGame({seed});return {...worldReport,issues:validateWorld(),seed,chests:chests.length}},
- player:()=>P,state:()=>state,camp:()=>({...camp}),canWalk:(x,y)=>canWalk(x,y,5),tile:(x,y)=>tileAt(x,y),
- pockets:()=>findPockets().pockets.map(p=>({n:p.q.length,x:p.q[0]%MW,y:(p.q[0]/MW)|0,t:world[p.q[0]]})),save:()=>save(),validate:()=>validateWorld(),
+ player:()=>P,state:v=>{if(v)state=v;return state},camp:()=>({...camp}),canWalk:(x,y)=>canWalk(x,y,5),tile:(x,y)=>tileAt(x,y),
+ pockets:()=>findPockets().pockets.map(p=>({n:p.q.length,x:p.q[0]%MW,y:(p.q[0]/MW)|0,t:world[p.q[0]]})),save:()=>save(),validate:()=>validateWorld(),party:()=>coop.debug,netStatus:()=>coop.status(),
+ mob:(type,x,y,elite)=>{const m=mkMob(type,x,y);m.tag=1;if(elite)makeElite(m);m.aggro=true;mobs.push(m);return mobs.length},
+ mobs:()=>mobs.map(m=>({tag:!!m.tag,boss:!!m.d.boss,type:m.type,x:m.x,y:m.y,hp:m.hp,max:m.max,elite:!!m.elite,phase:m.phase||1,inside:!m.d.fly&&!m.d.boss&&solid(m.x,m.y,Math.max(2,(m.d.r||5)-2))})),
+ clearMobs:()=>{mobs=mobs.filter(m=>m.d.boss)},zones:()=>zones.length,
+ tick:(sec)=>{const n=Math.round(sec*60);for(let i=0;i<n;i++){enemyStep(1/60);fightTick(1/60)}},
  travel:(gx,gy)=>{
   const goal=(gy>>4)*MW+(gx>>4),start=cell(P),prev=new Int32Array(MW*MH).fill(-2),q=[start];prev[start]=-1;
   for(let k=0;k<q.length&&prev[goal]===-2;k++){const i=q[k];for(const j of [i-1,i+1,i-MW,i+MW])if(prev[j]===-2&&walkTile(j)){prev[j]=i;q.push(j)}}
@@ -4275,6 +4595,8 @@ window.__wm={
   return {ok:true,frames}
  },places:()=>importantPlaces().map(([n,o])=>({n,x:o.x,y:o.y}))
 };
+for(const [k,d,lo,hi]of [['sfx',80,0,100],['vol',60,0,100],['night',100,60,100],['ui',100,85,130],['notes',3,3,8]])SET[k]=Number.isFinite(SET[k])?clamp(SET[k],lo,hi):d;
+applyUI();
 start();coop.startInvite();
 if(/^#room=[A-Z2-9]{6}$/i.test(location.hash))raids.kickoff()
 }
