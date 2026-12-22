@@ -37,7 +37,9 @@ If a connection times out, verify the host tab is active and try another network
 
 ## Optional bridge for blocked networks
 
-On the host computer, download and unzip this repository. Install [Node.js](https://nodejs.org/) and [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/). Open a terminal in the extracted folder and run
+On the host computer, [download the game ZIP](https://github.com/Xcodevoid/wildmoor/archive/refs/heads/main.zip) and unzip it. Install [Node.js](https://nodejs.org/) and [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/).
+
+Double-click **Start Online.command** on Mac or **Start Online.bat** on Windows. The launcher opens a browser after the bridge connects. You can also open a terminal in the extracted folder and run
 
 ```sh
 node relay.cjs

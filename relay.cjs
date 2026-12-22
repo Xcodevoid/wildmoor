@@ -32,15 +32,31 @@ wss.on('connection',(s,req)=>{
  s.on('close',()=>{for(const key of s.peers)detach(s,key);sessions.delete(s.key)})
 });
 setInterval(()=>{for(const ws of wss.clients){if(!ws.ok||!ws.key)ws.terminate();else{ws.ok=false;ws.ping()}}},20000).unref();
+server.on('error',err=>{console.error(err.code==='EADDRINUSE'?'A bridge is already running. Use its link, or close it before starting another.':err.message);process.exit(1)});
 server.listen(8791,'127.0.0.1',()=>{
  if(local){console.log('Local test bridge ready');return}
- const tunnel=spawn('cloudflared',['tunnel','--no-autoupdate','--url','http://127.0.0.1:8791']);
- console.log('Starting an optional temporary Cloudflare Quick Tunnel for your party…');
+ const tunnel=spawn('cloudflared',['tunnel','--no-autoupdate','--protocol','http2','--url','http://127.0.0.1:8791']);
+ console.log('Wildmoor  /  Online co-op\nStarting a temporary Cloudflare Quick Tunnel for this session…');
+ let ready=false,domain='',shown=false,log='';
+ const stop=()=>{tunnel.kill();process.exit()};
+ const timeout=setTimeout(()=>{
+  if(!shown){console.error('The bridge could not connect. Check your internet connection and try again.');tunnel.kill();process.exit(1)}
+ },60000);
  tunnel.stderr.on('data',data=>{
-  const match=data.toString().match(/https:\/\/([a-z0-9-]+\.trycloudflare\.com)/);
-  if(match)console.log('\nOpen '+site+'#relay='+match[1]+'\nHost your island there, then use Copy invite. Keep this window open.\nPress Ctrl+C when finished.')
+  log=(log+data.toString()).slice(-12000);
+  const match=log.match(/https:\/\/([a-z0-9-]+\.trycloudflare\.com)/);
+  if(match)domain=match[1];
+  if(/Registered tunnel connection/i.test(log))ready=true;
+  if(!ready||!domain||shown)return;
+  shown=true;clearTimeout(timeout);
+  const link=site+'#relay='+domain;
+  console.log('\nOpen '+link+'\nChoose Host, then Copy invite. Share the full link privately.\nKeep the host tab active and this window open.\nPress Control+C to end the session.\n');
+  if(process.argv.includes('--open')){
+   const launch=process.platform==='darwin'?['open',link]:process.platform==='win32'?['rundll32.exe','url.dll,FileProtocolHandler',link]:['xdg-open',link];
+   setTimeout(()=>spawn(launch[0],launch.slice(1),{stdio:'ignore'}).on('error',()=>console.log('Open the address above in your browser.')),2300)
+  }
  });
  tunnel.on('error',()=>{console.log('Install cloudflared and try again.');process.exit(1)});
- tunnel.on('exit',()=>process.exit());
- process.on('SIGINT',()=>{tunnel.kill();process.exit()});
+ tunnel.on('exit',()=>{console.log('The bridge closed.');process.exit(1)});
+ for(const sig of ['SIGINT','SIGTERM','SIGHUP'])process.on(sig,stop);
 });
