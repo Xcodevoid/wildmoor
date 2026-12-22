@@ -134,7 +134,7 @@ const stockByTab=[
 let shopTab=0,shopSel=0,shopMsg='',shopMsgT=0;
 const potionLimit=()=>P.satchel?10:5;
 const dashTime=()=>P.feather?.45:.7;
-const amountFor=kind=>kind===1?3+2*P.saw:2+2*P.chisel;
+const amountFor=kind=>kind===1?4+2*P.saw:2+2*P.chisel;
 const requiredHits=kind=>(kind===1?P.axe:P.pick)?2:3;
 const wareName=w=>w.names[Math.min(P[w.key]||0,w.names.length-1)];
 const wareCost=w=>w.consumable?(P.potions<potionLimit()?w.costs[0]:null):(w.key==='hcb'&&P.maxHp>=MAXHP?null:(w.costs[P[w.key]]??null));
@@ -478,19 +478,44 @@ function genWorld(s){
     if(SOLID[t]||t===2||!reach[y*MW+x])continue;if(Math.hypot(x-best.x,y-best.y)<14)continue;if(t===3&&r()<.6)continue;
     if(chests.some(c=>Math.hypot(c.tx-x,c.ty-y)<12))continue;
     chests.push({tx:x,ty:y,x:x*T+8,y:y*T+13,open:false})}
-  exLand=0;landCount=Math.max(1,world.reduce((a,t)=>a+(t>1?1:0),0));mmDirty=true;explored=new Uint8Array(MW*MH);mm=canvas(MW,MH);mmImg=mm.getContext('2d').createImageData(MW,MH);
-  // illustrated map colours: hill-shaded land, inked coastline, hatched deep water
-  MAPRGB=new Uint8ClampedArray(MW*MH*3);
-  for(let y=0;y<MH;y++)for(let x=0;x<MW;x++){const i=y*MW+x,t=world[i];let[R,G,B]=MAPRGB_T[t];
-    if(t>1){const nw=elev[Math.max(0,i-MW-1)],sh=clamp((elev[i]-nw)*12,-.22,.22);R*=1+sh;G*=1+sh;B*=1+sh;if((t===6||t===10)&&(x+y)%2){R*=.85;G*=.85;B*=.85}}
+  exLand=0;landCount=Math.max(1,world.reduce((a,t)=>a+(t>1?1:0),0));mmDirty=true;explored=new Uint8Array(MW*MH);mm=canvas(MW,MH);mmImg=mm.getContext('2d').createImageData(MW,MH);MAPRGB=null;
+  mapColors()}
+
+// Illustrated map colours: hill-shaded land, inked coastline, hatched deep water, trails and cliffs.
+function mapColors(){
+  MAPRGB=MAPRGB||new Uint8ClampedArray(MW*MH*3);
+  for(let y=0;y<MH;y++)for(let x=0;x<MW;x++){const i=y*MW+x,t=world[i];let[R,G,B]=MAPRGB_T[t]||[0,0,0];
+    if(t>1){const nw=elev[Math.max(0,i-MW-1)],sh=clamp((elev[i]-nw)*12,-.22,.22);R*=1+sh;G*=1+sh;B*=1+sh;
+      if(t===6||t===10){const k=(x+y)%2?.72:.9;R*=k;G*=k;B*=k}
+      if((t===9||t===14)&&(x*2+y)%5===0){R*=.8;G*=.8;B*=.82}
+      if(t===7&&y+1<MH&&![7,8,9,14,15].includes(world[i+MW])){R*=.62;G*=.6;B*=.62}
+      if(t===11){R=196;G=150;B=92}}
     else{const land=[i-1,i+1,i-MW,i+MW].some(j=>world[j]>1);if(land){R=74;G=110;B=128}else if(t===0&&(x*3+y*5)%11===0){R+=18;G+=18;B+=14}}
     MAPRGB[i*3]=R;MAPRGB[i*3+1]=G;MAPRGB[i*3+2]=B}
   overview=canvas(MW,MH);
   const og=overview.getContext('2d'),od=og.createImageData(MW,MH);
   for(let i=0;i<world.length;i++){for(let j=0;j<3;j++)od.data[i*4+j]=MAPRGB[i*3+j];od.data[i*4+3]=255}
-  og.putImageData(od,0,0);mmDirty=true}
+  og.putImageData(od,0,0);
+  if(explored&&mmImg)for(let i=0;i<world.length;i++)if(explored[i]){mmImg.data[i*4]=MAPRGB[i*3];mmImg.data[i*4+1]=MAPRGB[i*3+1];mmImg.data[i*4+2]=MAPRGB[i*3+2];mmImg.data[i*4+3]=255}
+  mmDirty=true;atlasDirty=true}
 const tileAt=(x,y)=>{const tx=Math.floor(x/T),ty=Math.floor(y/T);return tx<0||ty<0||tx>=MW||ty>=MH?0:world[ty*MW+tx]};
-const solid=(x,y,r)=>SOLID[tileAt(x-r,y-r)]||SOLID[tileAt(x+r,y-r)]||SOLID[tileAt(x-r,y)]||SOLID[tileAt(x+r,y)];
+// Collision footprints in tile pixels [x0,y0,x1,y1). Trees block at the trunk, rocks and pillars at their base,
+// so the canopy and tops can be walked behind. Tiles without a footprint block their whole cell.
+const SHAPE={6:[4,9,12,16],10:[4,9,12,16],8:[2,5,14,16],15:[2,5,14,16],19:[2,5,14,16],13:[2,9,14,16]};
+function boxHits(x0,y0,x1,y1,water){
+  const tx0=Math.floor(x0/T),tx1=Math.floor((x1-.001)/T),ty0=Math.floor(y0/T),ty1=Math.floor((y1-.001)/T);
+  for(let ty=ty0;ty<=ty1;ty++)for(let tx=tx0;tx<=tx1;tx++){
+    if(tx<0||ty<0||tx>=MW||ty>=MH)return true;
+    const t=world[ty*MW+tx];
+    if(t<2){if(water===true||typeof water==='function'&&water(tx*T+8,ty*T+8))continue;return true}
+    if(!SOLID[t])continue;
+    const s=SHAPE[t];if(!s)return true;
+    const bx=tx*T,by=ty*T;
+    if(x1>bx+s[0]&&x0<bx+s[2]&&y1>by+s[1]&&y0<by+s[3])return true
+  }
+  return false
+}
+const solid=(x,y,r)=>boxHits(x-r,y-r,x+r,y+.5,false);
 function reveal(px,py,rad){const cx0=Math.floor(px/T),cy0=Math.floor(py/T);
   for(let y=cy0-rad;y<=cy0+rad;y++)for(let x=cx0-rad;x<=cx0+rad;x++){
     if(x<0||y<0||x>=MW||y>=MH)continue;const i=y*MW+x;if(explored[i]||(x-cx0)**2+(y-cy0)**2>rad*rad)continue;
@@ -792,15 +817,120 @@ function newGame(d){
   bossDead=!!d.bossDead;kills=d.kills||0;time=d.time??DAY*.02;
   mobs=[];drops=[];parts=[];texts=[];toasts=[];shake=0;spawnT=0;lastTile=-1;
   if(!d.p)for(const [x,y]of [[-140,-70],[130,52],[0,135]])if(!solid(camp.x+x,camp.y+y,5))mobs.push(mkMob("slime",camp.x+x,camp.y+y));
-  setupRealm(d);loadGear(d);
-  if(!canWalk(P.x,P.y,5)){P.x=camp.x;P.y=camp.y+32}
+  setupRealm(d);shapeWorld();loadGear(d);
+  Object.assign(P,settle(P))
   petObj.x=P.x-10;petObj.y=P.y+3;
   reveal(P.x,P.y,9);qFill();renderQuests();
   hasSave=!!d.p;state='menu';inGame=false;menu={screen:'main',sel:0,stack:[]}}
 function save(){return{seed,pin,realm:{...realm,page:null,clock:time,event:act(4)?{...realm.event,slimes:mobs.filter(m=>m.type==='gold'&&m.hp>0).map(({x,y})=>({x,y}))}:realm.event},gear:{slot:equipped,items:materials,cuts:[...cuts]},p:{x:Math.round(P.x),y:Math.round(P.y),dir:P.dir,hp:P.hp,maxHp:P.maxHp,lvl:P.lvl,xp:P.xp,coins:P.coins,sword:P.sword,armor:P.armor,boots:P.boots,lantern:P.lantern,potions:P.potions,hcb:P.hcb,...Object.fromEntries(extraWares.map(w=>[w.key,P[w.key]]))},
-  opened:chests.map((c,i)=>c.open?i:-1).filter(i=>i>=0),bossDead,kills,time:Math.round(time),killsBy,q:Q,ex:packEx()}}
+  v:SAVE_V,opened:chests.map((c,i)=>c.open?i:-1).filter(i=>i>=0),bossDead,kills,time:Math.round(time),killsBy,q:Q,ex:packEx()}}
 function packEx(){const a=new Uint8Array(MW*MH/8);for(let i=0;i<MW*MH;i++)if(explored[i])a[i>>3]|=1<<(i&7);let s='';for(const b of a)s+=String.fromCharCode(b);return btoa(s)}
-function persist(){if(coop.guest()||coop.remote())return;try{localStorage.setItem(KEY,JSON.stringify(save()));storageOK=true}catch(e){storageOK=false}}
+// Save integrity • versioned saves, rolling backups, validation, export and import.
+const SAVE_V=2,BACKUPS=[KEY+'.backup1',KEY+'.backup2'];
+let lastBackup=0,savedFlash=0,saveWarned=false,bootNote='',pendingImport=null,unstuckReady=0;
+const readStore=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+function writeStore(k,v){try{localStorage.setItem(k,v);return true}catch(e){return false}}
+function rotateBackup(){
+ const cur=readStore(KEY);if(!cur)return;
+ const b1=readStore(BACKUPS[0]);
+ if(b1===cur)return;
+ if(b1)writeStore(BACKUPS[1],b1);
+ writeStore(BACKUPS[0],cur);lastBackup=performance.now()
+}
+// Accepts any save written since the first release and returns a clean version 2 save, or throws.
+function migrateSave(d){
+ if(!d||typeof d!=='object'||Array.isArray(d))throw new Error('This file is not a Wildmoor save.');
+ if(!Number.isFinite(d.seed))throw new Error('The save has no island seed.');
+ const out={...d,v:SAVE_V};
+ if(out.p&&typeof out.p==='object'){
+  const p={};
+  for(const [k,v]of Object.entries(out.p))if(Number.isFinite(v))p[k]=v;
+  p.maxHp=clamp(p.maxHp||6,2,MAXHP);p.hp=clamp(p.hp??p.maxHp,0,p.maxHp);p.coins=Math.max(0,p.coins|0);p.lvl=Math.max(1,p.lvl|0);
+  out.p=p
+ }else delete out.p;
+ if(out.realm&&(typeof out.realm!=='object'||Array.isArray(out.realm)))delete out.realm;
+ if(out.realm)for(const k of ['town','saved','lit','found','mined','rocks'])if(k in out.realm&&!Array.isArray(out.realm[k]))delete out.realm[k];
+ if(out.realm&&Array.isArray(out.realm.town))out.realm.town=out.realm.town.filter(h=>h&&Number.isFinite(h.x)&&Number.isFinite(h.y)&&typeof h.type==='string');
+ if(!Array.isArray(out.opened))out.opened=[];
+ out.opened=out.opened.filter(Number.isInteger);
+ if(out.killsBy&&typeof out.killsBy!=='object')delete out.killsBy;
+ if(typeof out.ex!=='string')delete out.ex;
+ return out
+}
+function persist(){
+ if(coop.guest()||coop.remote())return;
+ if(performance.now()-lastBackup>120000)rotateBackup();
+ let ok=writeStore(KEY,JSON.stringify(save()));
+ if(!ok){try{localStorage.removeItem(BACKUPS[1])}catch(e){}ok=writeStore(KEY,JSON.stringify(save()))}
+ storageOK=ok;
+ if(ok){savedFlash=1.4;saveWarned=false}
+ else if(!saveWarned&&inGame){saveWarned=true;toast('Saving failed · export your save from Settings','#ff9c7c')}
+}
+function loadSave(){
+ const raw=readStore(KEY);
+ for(const k of [KEY,...BACKUPS]){
+  const text=readStore(k);if(!text)continue;
+  try{
+   const d=migrateSave(JSON.parse(text));newGame(d);
+   if(k!==KEY)bootNote='Your latest save could not be read, so the most recent backup was loaded.';
+   return true
+  }catch(e){
+   if(k===KEY){writeStore(KEY+'.unreadable-'+Date.now(),text);bootNote='Your save could not be read. A copy was kept in this browser.'}
+  }
+ }
+ if(raw===null&&readStore('wm.hero')===null)storageOK=writeStore(KEY+'.probe','1');
+ newGame({});return false
+}
+function exportSave(){
+ if(!hasSave&&!inGame){bootNote='There is no island to export yet.';lastScreen='';return}
+ const blob=new Blob([JSON.stringify(save(),null,1)],{type:'application/json'}),a=document.createElement('a');
+ a.href=URL.createObjectURL(blob);a.download='wildmoor-save-'+new Date().toISOString().slice(0,10)+'.json';
+ document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+ bootNote='Save exported.';lastScreen=''
+}
+function chooseImport(){
+ const input=document.createElement('input');input.type='file';input.accept='.json,application/json';
+ input.onchange=()=>{
+  const f=input.files[0];if(!f)return;
+  if(f.size>4e6){bootNote='That file is too large to be a save.';lastScreen='';return}
+  f.text().then(t=>{pendingImport=migrateSave(JSON.parse(t));go('import');lastScreen=''}).catch(e=>{bootNote='Import failed · '+(e.message||'unreadable file');lastScreen=''})
+ };
+ input.click()
+}
+function applyImport(){
+ if(!pendingImport)return;
+ rotateBackup();
+ const d=pendingImport;pendingImport=null;
+ if(!writeStore(KEY,JSON.stringify(d))){bootNote='This browser refused to store the save.';back();return}
+ newGame(d);bootNote='Save imported. Choose Continue to play.'
+}
+function restoreBackup(){
+ const text=readStore(BACKUPS[0]);
+ if(!text){bootNote='No backup exists yet.';back();return}
+ try{const d=migrateSave(JSON.parse(text));const cur=readStore(KEY);if(cur)writeStore(BACKUPS[1],cur);writeStore(KEY,JSON.stringify(d));newGame(d);bootNote='Backup restored.'}
+ catch(e){bootNote='The backup could not be read.';back()}
+}
+function backupAge(){
+ const text=readStore(BACKUPS[0]);if(!text)return 'None';
+ try{const d=JSON.parse(text);return 'Day '+(Math.floor(((d.realm?.clock??d.time)||0)/DAY+.25)+1)+' · Lv '+(d.p?.lvl|0)}catch(e){return 'Unreadable'}
+}
+// Unstuck: a cooldown-limited hop to the nearest ground that connects to camp (or to the island you are on).
+function unstuck(){
+ const now=performance.now()/1000;
+ resume();
+ if(now<unstuckReady){toast('Unstuck is ready in '+Math.ceil(unstuckReady-now)+'s');return}
+ if(mobs.some(m=>m.d.boss&&m.aggro&&dist(m)<124)){toast('Move away from the guardian first');return}
+ const seeds=[sites.exit,sites.captain,sites.frost,sites.eclipse],reach=reachSet(seeds),here=cell(P);
+ let target=null;
+ if(reach[here]&&canWalk(P.x,P.y,5))target=nearestOpen(P.x,P.y);
+ if(!target||!reach[cell(target)]){
+  const sx=here%MW,sy=(here/MW)|0;let bd=1e9;
+  for(let i=0;i<reach.length;i++)if(reach[i]){const d=Math.abs(i%MW-sx)+Math.abs(((i/MW)|0)-sy);if(d<bd&&canWalk(center(i).x,center(i).y,5)){bd=d;target=center(i)}}
+ }
+ unstuckReady=now+25;
+ leap(target||{x:camp.x,y:camp.y+32});toast('Moved to safe ground','#8bf3ff')
+}
+
 function mkMob(type,x,y){const d=MOBS[type];return{type,d,x,y,hp:d.hp,kx:0,ky:0,vx:0,vy:0,hurt:0,t:rnd()*3,wt:0,st:'chase',st_t:3,aggro:false}}
 const need=()=>10+P.lvl*8,dmg=()=>1+Math.floor(P.lvl*.6)+P.sword;
 const darkness=()=>{const l=.5+.5*Math.cos(2*Math.PI*(time/DAY));return clamp((1-l-.3)*1.4,0,.78)};
@@ -894,9 +1024,22 @@ document.querySelectorAll('.ab [data-k], #hints [data-k]').forEach(b=>{
 });
 /* ---------- update ---------- */
 function move(e,dx,dy,r,fly){
-  if(e===P){if(canWalk(e.x+dx,e.y,r))e.x+=dx;if(canWalk(e.x,e.y+dy,r))e.y+=dy;return}
+  if(e===P){
+    // Slide around corners: when one axis is blocked and the other is idle, ease toward the nearest opening.
+    if(dx){if(canWalk(e.x+dx,e.y,r))e.x+=dx;else if(!dy)slide(e,dx,0,r)}
+    if(dy){if(canWalk(e.x,e.y+dy,r))e.y+=dy;else if(!dx)slide(e,0,dy,r)}
+    return}
   if(fly){e.x=clamp(e.x+dx,8,MW*T-8);e.y=clamp(e.y+dy,8,MH*T-8);return}
   if(!solid(e.x+dx,e.y,r))e.x+=dx;if(!solid(e.x,e.y+dy,r))e.y+=dy}
+function slide(e,dx,dy,r){
+  const step=Math.abs(dx||dy);
+  for(let k=1;k<=7;k++)for(const sgn of [1,-1]){
+    const ox=dy?sgn*k:0,oy=dx?sgn*k:0;
+    if(canWalk(e.x+ox+dx,e.y+oy+dy,r)&&canWalk(e.x+ox,e.y+oy,r)){
+      const m=Math.min(step,k);e.x+=dy?sgn*m:0;e.y+=dx?sgn*m:0;return
+    }
+  }
+}
 function hurtPlayer(n,src){if(state!=='play'||react(src)||P.inv>0)return;
   n=Math.max(1,n-P.armor-(realm.shield?1:0));P.hp-=n;P.inv=1;shake=.25;SFX.hurt();ftext(P.x,P.y-18,'-'+n,'#ff6a4d');
   const a=Math.atan2(P.y-src.y,P.x-src.x);P.kx=Math.cos(a)*170;P.ky=Math.sin(a)*170;burst(P.x,P.y-8,'#ff6a4d',6);
@@ -1212,6 +1355,34 @@ function booth(x,y){
  wood(x+7,y-9,13,10);wood(x-21,y-8,11,9);icon(cx,'potion',x+10,y-17);icon(cx,'sword',x-20,y-16);
  cx.drawImage(MERCH,x-8,y-17-(Math.floor(time*2)%2));marker(x,y-44,'$','#ffdc6b')
 }
+// Walk-through ground decorations. Flat, unshadowed and outline-free so they never read as obstacles.
+const DECOR=(()=>{
+ const pal={k:'#2d3a2a',l:'#7b5232',L:'#a87447',c:'#d9b07a',g:'#3f7d3e',G:'#6cad4a',r:'#d8433a',w:'#f3ead2',y:'#ffd84a',p:'#ff8fb8',b:'#5a8fd0',s:'#cfc39a'};
+ const m=rows=>mk(rows,pal);
+ return {
+  log:m(['..gG..........','.lLLLLLLLLLLc.','lLLLLLLLLLLLcc','.llllllllllcc.']),
+  bush:m(['...GGG...','..GGgGG..','.GGgGGgG.','GgGGgGGgG','.ggggggg.']),
+  shrooms:m(['.rr....w.','rwrr..rrr','.w....rr.','.w..rr.w.','...rwrr..','....w....']),
+  ring:m(['..w...w..','.www.www.','..s...s..','w.......w','ww.....ww','s.......s','..w...w..','.www.www.','..s...s..']),
+  stump:m(['.cccc.','cLccLc','lLLLLl','.llll.']),
+  blooms:m(['.p...y.','ppp.yyy','.p.b.y.','.g.bbbg','.g..g..']),
+  shell:m(['.ww.','wsww','.ss.'])
+ }
+})();
+function groundDecor(t,hv,sx,sy){
+ const h=(hv>>>4)%997;
+ if(t===5){
+  if(h<14)cx.drawImage(DECOR.log,sx+1,sy+9);
+  else if(h<34)cx.drawImage(DECOR.bush,sx+3,sy+9);
+  else if(h<46)cx.drawImage(DECOR.shrooms,sx+4,sy+8);
+  else if(h<49)cx.drawImage(DECOR.ring,sx+3,sy+4);
+  else if(h<56)cx.drawImage(DECOR.stump,sx+5,sy+10)
+ }else if(t===3||t===4){
+  if(h<10)cx.drawImage(DECOR.bush,sx+3,sy+9);
+  else if(h<22)cx.drawImage(DECOR.blooms,sx+4,sy+8);
+  else if(h<25)cx.drawImage(DECOR.log,sx+1,sy+10)
+ }else if(h<12)cx.drawImage(DECOR.shell,sx+6,sy+9)
+}
 function render(){
   cx.setTransform(1,0,0,1,0,0);
   let ox=clamp(P.x-W/2,0,MW*T-W),oy=clamp(P.y-H/2,0,MH*T-H);
@@ -1246,6 +1417,7 @@ function render(){
       if(hv%7===0){let x=sx+5,y=sy+5;for(let j=-2;j<=2;j++){PXF(cx,'#49854a',x+j*2,y-Math.abs(j),1,3);PXF(cx,'#ccdc62',x+j*2+1,y-Math.abs(j)-1)}}
     }
     if(g<2&&Math.sin(tx*6+ty*3+time*2)>.8){PXF(cx,'#aff6e4',sx+8,sy+7,5,1);PXF(cx,'#fff',sx+10,sy+6,1,3)}
+    if(t===3||t===4||t===5||t===2)groundDecor(t,hv,sx,sy);
     
     const L=LAYER[g];
     for(let d=0;d<4;d++){const n=G(tx+DIRS[d][0],ty+DIRS[d][1]),Ln=LAYER[n];
@@ -1325,9 +1497,12 @@ function menuItems(){
  switch(menu.screen){
  case 'main':return [hasSave&&entry('Continue',resume),entry('New Game',()=>hasSave?go('confirm'):startNew()),entry('Play Online',()=>coop.home()),entry('Realms',raids.kickoff),...settings].filter(Boolean);
  case 'inventory':return [...toolNames.map((l,i)=>entry(l,()=>equip(i))),ret];
- case 'pause':return [entry('Resume',resume),entry('Inventory',inventory),entry('Kingdom',()=>openGuide()),entry(coop.active()?'Party':'Play Online',()=>coop.active()?coop.room():coop.home()),...(!coop.active()?[entry('Realms',raids.kickoff)]:[]),entry('World Map',()=>{state='map'}),entry('Quest Journal',journal),...settings,entry(coop.guest()?'Leave island':storageOK?'Save & Quit':'Return to Title',()=>{if(coop.guest()){coop.exit();return}if(coop.host())coop.exit();persist();hasSave=true;inGame=false;menu={screen:'main',sel:0,stack:[]}})];
- case 'confirm':return [ret,entry('Replace Island',startNew)];
- case 'settings':return [toggle('Sound','sound'),toggle('Music','music'),toggle('Screen shake','shake'),toggle('Quest tracker','tracker'),document.fullscreenEnabled&&entry('Fullscreen',toggleFull,document.fullscreenElement?'On':'Off'),ret].filter(Boolean);
+ case 'pause':return [entry('Resume',resume),entry('Inventory',inventory),entry('Kingdom',()=>openGuide()),entry(coop.active()?'Party':'Play Online',()=>coop.active()?coop.room():coop.home()),...(!coop.active()?[entry('Realms',raids.kickoff)]:[]),entry('World Map',()=>{state='map'}),entry('Quest Journal',journal),entry('Unstuck',unstuck),...settings,entry(coop.guest()?'Leave island':storageOK?'Save & Quit':'Return to Title',()=>{if(coop.guest()){coop.exit();return}if(coop.host())coop.exit();persist();hasSave=true;inGame=false;menu={screen:'main',sel:0,stack:[]}})];
+ case 'confirm':return [ret,entry('Replace Island',()=>{rotateBackup();startNew()})];
+ case 'savedata':return [entry('Export save',exportSave),!coop.active()&&entry('Import save',chooseImport),!coop.active()&&sub('Restore backup','restore'),ret].filter(Boolean);
+ case 'import':return [ret,entry('Replace with file',applyImport)];
+ case 'restore':return [ret,entry('Load backup',restoreBackup,backupAge())];
+ case 'settings':return [toggle('Sound','sound'),toggle('Music','music'),toggle('Screen shake','shake'),toggle('Quest tracker','tracker'),document.fullscreenEnabled&&entry('Fullscreen',toggleFull,document.fullscreenElement?'On':'Off'),!coop.guest()&&sub('Save data','savedata'),ret].filter(Boolean);
  default:return [ret]
  }
 }
@@ -1366,10 +1541,14 @@ function showPanel(){
  paragraph=s=>el.insertAdjacentHTML('beforeend','<p>'+s+'</p>'),
  row=(a,b)=>el.insertAdjacentHTML('beforeend','<div class="entry"><span>'+a+'</span><b>'+b+'</b></div>');
  if(state==='menu'){
-   heading({inventory:'Inventory',pause:'Paused',settings:'Settings',help:'How to Play',beasts:'Bestiary',confirm:'New Island?'}[m]);
+   heading({inventory:'Inventory',pause:'Paused',settings:'Settings',help:'How to Play',beasts:'Bestiary',confirm:'New Island?',savedata:'Save Data',import:'Import Save?',restore:'Restore Backup?'}[m]);
+   if(bootNote&&['savedata','import','restore','main'].includes(m))paragraph(bootNote.replace(/[<>&]/g,''));
+   if(m==='savedata')paragraph('Download your island as a file, or load one. The game also keeps two automatic backups.');
+   if(m==='import')paragraph('Your current island will be replaced by the file. A backup of it is kept.');
+   if(m==='restore')paragraph('Load the most recent automatic backup. Your current save becomes the older backup.');
    if(m==='inventory'){showInventory(el);return}
    if(m==='pause')paragraph('Level '+(P.lvl|0)+' &nbsp; · &nbsp; '+(kills|0)+' defeated &nbsp; · &nbsp; '+openedCount()+'/'+chests.length+' chests');
-   if(m==='confirm')paragraph('Starting a new game will replace your island and all its progress.');
+   if(m==='confirm')paragraph('Starting a new game will replace your island. A backup of the old island is kept under Settings → Save data.');
    if(m==='help'){
      paragraph('Rescue survivors and claim five seals to reach the Eclipse Lord.');
      for(const [a,b] of touch?[['Story and crafting','Kingdom'],['Interact','Tap action prompt'],['Move','Direction pad'],['Use equipped tool','Strike / Chop / Mine'],['Inventory','Tap backpack'],['Drink potion','Heal'],['Open map','Tap minimap'],['Open journal','Tap quests']]:[['Kingdom / Interact','G / E'],['Build / Forge','B / C'],['Arms / Allies','R / V'],['Parry','F'],['Move','WASD / Arrows'],['Attack or use tool','Space / Click'],['Inventory / Equip','I / 1, 2, 3'],['Dash','Shift / K'],['Drink potion','Q'],['Map / Journal','M / L'],['Pause','Esc / P']])row(a,b);
@@ -1417,7 +1596,7 @@ function interfaceFrame(){
    $('sky').hidden=!home;cv.hidden=home;$('front').hidden=!main;$('hud').hidden=$('pad').hidden=!playing;
    $('overlay').hidden=main||playing||state==='build';$('planning').hidden=state!=='build';
    if(main){toolsUI();$('choices').className=hasSave?'five':'';$('choices').replaceChildren();
-     menuItems().forEach((it,i)=>button($('choices'),it.l,()=>activate(it),'choice',i))}
+     menuItems().forEach((it,i)=>button($('choices'),it.l,()=>activate(it),'choice',i));let n=$('bootNote');if(!n){n=document.createElement('div');n.id='bootNote';$('front').append(n)}n.textContent=bootNote;n.hidden=!bootNote}
    else if(!playing&&state!=='build')showPanel()
  }
  if(state==='menu'){
@@ -1482,6 +1661,7 @@ function drawHUD(){
    $('day').replaceChildren(sprite(isNight()?'moon':'sun'),day)
  }
  chart();
+ {let b=$('savebadge');if(!b){b=document.createElement('div');b.id='savebadge';$('hud').append(b)}const txt=!storageOK?'Not saving':savedFlash>0?'Saved':'';if(b.textContent!==txt)b.textContent=txt;b.classList.toggle('bad',!storageOK)}
  const k=mobs.find(m=>m.d.boss&&m.aggro&&dist(m)<240);
  $('bossbar').hidden=!!(!k);$('hints').hidden=!!k;if(k){const bar=$('bossbar');bar.firstChild.nodeValue=k.d.name;bar.lastElementChild.max=k.d.hp;bar.lastElementChild.value=k.hp}
  const msg=toasts.map(o=>o.txt).join('|');
@@ -1681,6 +1861,7 @@ function bury(){
  realm.lootMap=available.length?center(chose(available)):at((camp.x>>4)+1,(camp.y>>4)+4)
 }
 function leap(o){
+ o=settle(o);
  Object.assign(P,{x:o.x,y:o.y,inv:2,kx:0,ky:0,dash:0,atk:.32,swing:0,buffer:0});
  petObj.x=P.x;petObj.y=P.y;lastTile=-1;reveal(P.x,P.y,9);if(!coop.active()){shots=[];rings=[]}parts=[];texts=[];pin=null;keys.clear();
  SFX.chest();persist()
@@ -1716,6 +1897,182 @@ function linkPaths(points){
  }
 }
 
+// World shaping and validation • thin forests into groves, carve trails, repair isolated pockets.
+// Runs after setupRealm and before saved harvest cuts are applied. It only ever opens ground,
+// so chest indices, guardian lairs, buildings and older saves keep their meaning.
+const TREE=t=>t===6||t===10,OBSTACLE=t=>t===6||t===10||t===8||t===15;
+const corners=[[13,13],[146,13],[13,146],[146,146]];
+let baseWorld=null,worldReport=null;
+function wildTile(i){
+ const t=world[i];if(t<2||t>15)return false;
+ const x=i%MW,y=(i/MW)|0;
+ return !corners.some(([a,b])=>Math.abs(x-a)<15&&Math.abs(y-b)<15)
+}
+function groundOf(t){return t===6?5:t===10?3:t===8||t===15?7:t===9||t===14?7:t===13?12:t}
+function openTile(i,keepRuins=true){const t=world[i];if(!SOLID[t]||t<2||t>15||keepRuins&&t===13)return false;world[i]=groundOf(t);return true}
+// Bucket-queue Dijkstra over tiles. cost(i) returns a small integer, or -1 for impassable.
+function flood(sources,cost){
+ const dist=new Int32Array(MW*MH).fill(-1),prev=new Int32Array(MW*MH).fill(-1),buckets=[[]];
+ for(const i of sources){dist[i]=0;buckets[0].push(i)}
+ for(let c=0;c<buckets.length;c++){
+  const b=buckets[c];if(!b)continue;
+  for(let k=0;k<b.length;k++){
+   const i=b[k];if(dist[i]!==c)continue;
+   const x=i%MW;
+   for(const j of [x>0?i-1:-1,x<MW-1?i+1:-1,i-MW,i+MW]){
+    if(j<0||j>=MW*MH)continue;
+    const w=cost(j);if(w<0)continue;
+    const d=c+w;if(dist[j]>=0&&dist[j]<=d)continue;
+    dist[j]=d;prev[j]=i;(buckets[d]||(buckets[d]=[])).push(j)
+   }
+  }
+  buckets[c]=null
+ }
+ return {dist,prev}
+}
+const walkTile=i=>world[i]>1&&!SOLID[world[i]];
+function reachSet(extra=[]){
+ const seen=new Uint8Array(MW*MH),q=[cell(camp),...extra.map(cell)].filter(i=>walkTile(i));
+ for(const i of q)seen[i]=1;
+ for(let k=0;k<q.length;k++){const i=q[k],x=i%MW;for(const j of [x>0?i-1:-1,x<MW-1?i+1:-1,i-MW,i+MW])if(j>=0&&j<MW*MH&&!seen[j]&&walkTile(j)){seen[j]=1;q.push(j)}}
+ return seen
+}
+function importantPlaces(){
+ const list=[['Camp',camp],['Merchant',merch],['Quest board',board],['Wolf',sites.wolf],['Cat',sites.cat],['Moon altar',sites.lantern],
+  ['Golem King lair',boss],['Briar Court',sites.thorn],['Waterfall',sites.falls]];
+ sites.outposts.forEach((o,i)=>list.push(['Survivor '+people[i],o]));
+ ruins.forEach((u,i)=>list.push(['Ruin '+(i+1),at(u.tx,u.ty)]));
+ chests.forEach((c,i)=>list.push(['Chest '+(i+1),c]));
+ return list
+}
+function shapeWorld(){
+ const r=mulberry(seed*31+7),grove=makeNoise(seed*3+17),meadow=makeNoise(seed*5+29),report={trees0:0,trees1:0,rocks0:0,rocks1:0,walls:0,trail:0,pockets:0,carved:0,moved:0,issues:[]};
+ for(const t of world){if(TREE(t))report.trees0++;if(t===8)report.rocks0++}
+ report.before=validateWorld();report.pocketsBefore=findPockets().pockets.map(p=>[p.q.length,p.q[0]%MW,(p.q[0]/MW)|0,world[p.q[0]]]);
+ // 1. Thin forests: dense groves survive where the grove noise is high, clearings and meadows open elsewhere.
+ for(let i=0;i<world.length;i++){
+  const t=world[i];if(!(TREE(t)||t===8)||!wildTile(i))continue;
+  const x=i%MW,y=(i/MW)|0,g=fbm(grove,x/7,y/7),m=fbm(meadow,x/21+9,y/21+9),roll=r();
+  let keep=1;
+  if(t===6)keep=(g>.6?.97:g>.52?.84:g>.45?.58:.24)*(m>.62?.45:1);
+  else if(t===10)keep=g>.55?.8:.42;
+  else keep=.62;
+  if(roll>keep)world[i]=groundOf(t)
+ }
+ // 2. Break straight runs of trees and boulders that would read as walls.
+ for(const [step,outer,inner]of [[1,MH,MW],[MW,MW,MH]]){
+  for(let a=0;a<outer;a++){
+   let run=0;
+   for(let b=0;b<=inner;b++){
+    const i=step===1?a*MW+b:b*MW+a,ob=b<inner&&OBSTACLE(world[i])&&wildTile(i);
+    if(ob){run++;continue}
+    if(run>=4)for(let k=b-run+2;k<b;k+=3){const j=step===1?a*MW+k:k*MW+a;if(openTile(j))report.walls++}
+    run=0
+   }
+  }
+ }
+ // 3. Leave room to move and interact around every landmark.
+ const clear=(o,rad,keepRuins=true)=>{const j=cell(o);for(let y=-rad;y<=rad;y++)for(let x=-rad;x<=rad;x++){if(x*x+y*y>rad*rad+1)continue;const i=j+y*MW+x;if(i>=0&&i<MW*MH&&OBSTACLE(world[i]))openTile(i,keepRuins)}};
+ for(const c of chests)clear(c,1);
+ for(const o of [...sites.outposts,sites.falls,sites.wolf,sites.cat,sites.lantern,merch,board])clear(o,2);
+ for(const u of ruins)clear(at(u.tx,u.ty),2);
+ clear(boss,3);clear(sites.thorn,3);
+ // 4. Trails from camp: cheap over open ground, costly through trees, very costly over peaks.
+ const trailCost=i=>{const t=world[i];if(!wildTile(i)&&!(t>1&&t<16))return -1;if(t<2||t>15)return -1;
+  return t===11||t===12?1:!SOLID[t]?2:OBSTACLE(t)?7:t===13?40:30};
+ const net=flood([cell(camp)],trailCost);
+ const goals=[boss,sites.thorn,sites.falls,...sites.outposts,...ruins.map(u=>at(u.tx,u.ty))];
+ for(const g of goals){
+  let i=cell(g);if(net.dist[i]<0)continue;
+  while(i>=0){
+   for(const j of [i,i-1,i+1,i-MW,i+MW,i-MW-1,i-MW+1,i+MW-1,i+MW+1])if(j>=0&&j<MW*MH&&OBSTACLE(world[j]))openTile(j);
+   if((world[i]===9||world[i]===14)&&openTile(i,true))report.trail++;
+   if([3,4,5,7].includes(world[i])&&dist(center(i),camp)>60&&dist(center(i),g)>40){world[i]=11;report.trail++}
+   i=net.prev[i]
+  }
+ }
+ // 5. Validate: every important place must be reachable on foot from camp. Repair by carving, then by relocating.
+ report.moved+=repairReach(report);
+ // 6. Connect isolated land pockets that are only walled off by trees, rocks or peaks.
+ report.pockets+=joinPockets();
+ // 7. Guardian arena needs room to fight.
+ {let open=0;const j=cell(boss);for(let y=-3;y<=3;y++)for(let x=-3;x<=3;x++)if(x*x+y*y<=10&&walkTile(j+y*MW+x))open++;if(open<24)clear(boss,3,false)}
+ for(const t of world){if(TREE(t))report.trees1++;if(t===8)report.rocks1++}
+ report.issues=validateWorld();
+ baseWorld=world.slice();mapColors();
+ landCount=world.reduce((n,t)=>n+(t>1),0);exLand=explored.reduce((n,b,i)=>n+(b&&world[i]>1?1:0),0);
+ worldReport=report;return report
+}
+function carveTo(target){
+ const reach=reachSet([]);
+ const sources=[];for(let i=0;i<reach.length;i++)if(reach[i])sources.push(i);
+ const res=flood(sources,i=>{const t=world[i];if(t<2||t>15)return -1;return !SOLID[t]?0:OBSTACLE(t)?1:t===13?4:3});
+ let i=cell(target);if(res.dist[i]<0)return false;
+ let n=0;while(i>=0&&res.dist[i]>0){if(openTile(i,false))n++;i=res.prev[i]}
+ return true
+}
+function repairReach(report){
+ let moved=0;
+ for(const [name,o]of importantPlaces()){
+  let reach=reachSet();
+  const i=cell(o);
+  if(!walkTile(i)){if(world[i]>1&&world[i]<16){world[i]=groundOf(world[i]);if(SOLID[world[i]])world[i]=3}}
+  if(reach[i])continue;
+  if(carveTo(o)){report.carved++;if(reachSet()[cell(o)])continue}
+  // Water-locked or otherwise impossible: move chests to the nearest reachable open ground.
+  if(chests.includes(o)){
+   reach=reachSet();
+   let best=-1,bd=1e9;
+   for(let j=0;j<reach.length;j++)if(reach[j]&&[3,4,5,7].includes(world[j])){const d=dist(center(j),o);if(d<bd&&d>0){bd=d;best=j}}
+   if(best>=0){o.tx=best%MW;o.ty=(best/MW)|0;o.x=o.tx*T+8;o.y=o.ty*T+13;moved++}
+  }
+ }
+ return moved
+}
+function findPockets(){
+ const reach=reachSet([sites.exit]),comp=new Int32Array(MW*MH).fill(-1),pockets=[];
+ for(let i=0;i<world.length;i++){
+  if(reach[i]||comp[i]>=0||!walkTile(i)||!wildTile(i))continue;
+  const id=pockets.length,q=[i];comp[i]=id;
+  for(let k=0;k<q.length;k++){const a=q[k],x=a%MW;for(const j of [x>0?a-1:-1,x<MW-1?a+1:-1,a-MW,a+MW])if(j>=0&&j<MW*MH&&comp[j]<0&&!reach[j]&&walkTile(j)&&wildTile(j)){comp[j]=id;q.push(j)}}
+  pockets.push(q)
+ }
+ if(!pockets.length)return {pockets,res:null};
+ const sources=[];for(let i=0;i<reach.length;i++)if(reach[i])sources.push(i);
+ const res=flood(sources,i=>{const t=world[i];if(t<2||t>15||!wildTile(i))return -1;return !SOLID[t]?0:OBSTACLE(t)?1:t===13?6:3});
+ // Keep only pockets that land can reach; water-locked islets are boat destinations by design.
+ return {pockets:pockets.map(q=>{let best=-1;for(const i of q)if(res.dist[i]>=0&&(best<0||res.dist[i]<res.dist[best]))best=i;return {q,best}}).filter(p=>p.best>=0),res}
+}
+function joinPockets(){
+ const {pockets,res}=findPockets();
+ for(const {best}of pockets)for(let i=best;i>=0&&res.dist[i]>0;i=res.prev[i])openTile(i,false);
+ return pockets.length
+}
+// Returns a list of problems; an empty list means the island passed.
+function validateWorld(){
+ const issues=[],reach=reachSet();
+ const spawn={x:camp.x,y:camp.y+32};
+ if(!canWalk(spawn.x,spawn.y,5))issues.push('Spawn point is blocked');
+ for(const [name,o]of importantPlaces())if(!reach[cell(o)])issues.push(name+' is unreachable');
+ for(const c of chests){const j=cell(c);if(![j-1,j+1,j-MW,j+MW,j].some(walkTile))issues.push('Chest at '+c.tx+','+c.ty+' has no room')}
+ let open=0;const j=cell(boss);for(let y=-3;y<=3;y++)for(let x=-3;x<=3;x++)if(x*x+y*y<=10&&walkTile(j+y*MW+x))open++;
+ if(open<20)issues.push('Guardian arena is cramped');
+ const pocket=findPockets().pockets.reduce((n,p)=>n+p.q.length,0);
+ if(pocket)issues.push(pocket+' walkable tiles are walled off');
+ return issues
+}
+// Felled trees and broken rocks slowly return at dawn, away from players and buildings.
+function regrow(count=6){
+ if(!baseWorld)return 0;let n=0;
+ const done=[...cuts].filter(([i,v])=>v===3&&OBSTACLE(baseWorld[i]));
+ for(let k=done.length-1;k>=0&&n<count;k--){
+  const i=done[(k*7919)%done.length][0];if(!cuts.has(i))continue;
+  const o=center(i);
+  if(dist(o)<120||dist(o,camp)<60||realm.town.some(h=>dist(h,o)<24)||coop.active()&&!coop.host())continue;
+  cuts.delete(i);paintTile(i,baseWorld[i]);n++
+ }
+ return n
+}
 // Combat, relics and regional guardians
 const bestiaryArt={
  thorn:['......ggg.......','...g.gryrg.g....','..gggryyyrggg...','...ggpgggpg.....','....kfffffk.....','...gkckkkckg....','..ggkkyyykkgg...','..gpppprppppg...','.gpggryyyrggpg..','gg.ggpyrpgg.ggg.','g..gpgypypg...g.','..ggpgpppggg....','.ggpgpgpgppgg...','gggpgggpgppggg..','..gg....ggg.....','................'],
@@ -2028,7 +2385,8 @@ function weatherTick(dt){
  const clock=time%DAY;
  if(dayStamp!==cycle()){
    dayStamp=cycle();
-   if(village()>0&&realm.saved.slice(0,village()).includes(0)&&P.potions<potionLimit()){P.potions++;toast('Mira left a tonic in your pack')}
+   regrow();
+  if(village()>0&&realm.saved.slice(0,village()).includes(0)&&P.potions<potionLimit()){P.potions++;toast('Mira left a tonic in your pack')}
    if(village()>0&&realm.saved.slice(0,village()).includes(1)){materials[1]+=3;toast('Orrin delivered 3 stone')}
    if(village()>0&&realm.saved.slice(0,village()).includes(2)){P.coins+=8;toast('Sol brought home 8 coins')}
  }
@@ -2555,12 +2913,20 @@ function landmarks(add,ox,oy){
 function iceWalk(x,y){return act(5)&&Math.hypot(x-sites.pool.x,y-sites.pool.y)<100}
 function canWalk(x,y,r){
  if(x<r||y<r||x>=MW*T-r||y>=MH*T-r||inArea('eclipse',{x,y})&&seals()<5)return false;
- for(const i of [x-r,x+r])for(const j of [y-r,y+r]){
-   const t=tileAt(i,j);
-   if(t<2?(!realm.boat&&!iceWalk(i,j)):SOLID[t])return false
- }
- return true
+ return !boxHits(x-r+1,y-r+1,x+r-1,y+1,realm.boat?true:iceWalk)
 }
+// Search outward for the closest tile a hero can stand on. Used after loading, joining, teleporting and by Unstuck.
+function nearestOpen(x,y,maxR=48){
+ const sx=clamp(x>>4,0,MW-1),sy=clamp(y>>4,0,MH-1),seen=new Uint8Array(MW*MH),q=[sy*MW+sx];seen[q[0]]=1;
+ for(let k=0;k<q.length;k++){
+   const i=q[k],tx=i%MW,ty=(i/MW)|0;
+   if(Math.abs(tx-sx)>maxR||Math.abs(ty-sy)>maxR)continue;
+   for(const [ox,oy]of [[8,10],[8,6],[5,12],[11,12]]){const px=tx*T+ox,py=ty*T+oy;if(canWalk(px,py,5))return{x:px,y:py}}
+   for(const j of [i-1,i+1,i-MW,i+MW])if(j>=0&&j<MW*MH&&!seen[j]){seen[j]=1;q.push(j)}
+ }
+ return null
+}
+function settle(o){if(canWalk(o.x,o.y,5))return o;return nearestOpen(o.x,o.y)||{x:camp.x,y:camp.y+32}}
 function kingdomTick(dt){
  parry-=dt;blockCD-=dt;hiddenTime-=dt;shadowCD-=dt;chill-=dt;critTime-=dt;stormFlash-=dt;bladeTime-=dt;
  if(!realm.intro){realm.intro=true;toast('Five seals bind the Black Isle.','#ffdf85');toast('Open Kingdom to track your first rescue.')}
@@ -2631,7 +2997,7 @@ function frame(now){
  coop.update(dt);melody(dt);
  if(inGame&&(state==="play"||state==="dead"||state==="build"||coop.active()||!lastScreen))render();
  interfaceFrame();pressed.clear();saveT+=dt;
- if(saveT>5&&inGame&&P.hp>0){saveT=0;persist()}
+ savedFlash-=dt;if(saveT>5&&inGame&&P.hp>0){saveT=0;persist()}
  requestAnimationFrame(frame)
 }
 function fit(){
@@ -2644,9 +3010,7 @@ function fit(){
 }
 addEventListener('resize',fit);
 function start(){
- let d=null;
- try{d=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){storageOK=false}
- try{newGame(d)}catch(e){newGame({})}
+ loadSave();
  fit();setup();requestAnimationFrame(frame);cv.focus()
 }
 // Wildmoor • one simulation shared by the local client and dedicated host.
@@ -3888,6 +4252,29 @@ const coop=(()=>{
   notice:(msg)=>cast({k:'message',msg}),size:()=>slots.size};
 })();
 
+// Read-only hooks for the automated tests in tests/. They never run unless a test calls them.
+window.__wm={
+ island:seed=>{newGame({seed});return {...worldReport,issues:validateWorld(),seed,chests:chests.length}},
+ player:()=>P,state:()=>state,camp:()=>({...camp}),canWalk:(x,y)=>canWalk(x,y,5),tile:(x,y)=>tileAt(x,y),
+ pockets:()=>findPockets().pockets.map(p=>({n:p.q.length,x:p.q[0]%MW,y:(p.q[0]/MW)|0,t:world[p.q[0]]})),save:()=>save(),validate:()=>validateWorld(),
+ travel:(gx,gy)=>{
+  const goal=(gy>>4)*MW+(gx>>4),start=cell(P),prev=new Int32Array(MW*MH).fill(-2),q=[start];prev[start]=-1;
+  for(let k=0;k<q.length&&prev[goal]===-2;k++){const i=q[k];for(const j of [i-1,i+1,i-MW,i+MW])if(prev[j]===-2&&walkTile(j)){prev[j]=i;q.push(j)}}
+  if(prev[goal]===-2)return {ok:false,why:'no path'};
+  const path=[];for(let i=goal;i>=0;i=prev[i])path.unshift(i);
+  let frames=0;
+  for(const i of path){
+   const tx=(i%MW)*T+8,ty=((i/MW)|0)*T+10;
+   for(let f=0;f<240;f++){
+    const dx=tx-P.x,dy=ty-P.y;if(Math.abs(dx)<3&&Math.abs(dy)<3)break;
+    const ix=Math.abs(dx)>1.5?Math.sign(dx):0,iy=Math.abs(dy)>1.5?Math.sign(dy):0,l=Math.hypot(ix,iy)||1;
+    move(P,ix/l*72/60,iy/l*72/60,5);frames++;
+    if(f===239)return {ok:false,why:'stuck',at:[P.x|0,P.y|0],tile:[i%MW,(i/MW)|0],frames}
+   }
+  }
+  return {ok:true,frames}
+ },places:()=>importantPlaces().map(([n,o])=>({n,x:o.x,y:o.y}))
+};
 start();coop.startInvite();
 if(/^#room=[A-Z2-9]{6}$/i.test(location.hash))raids.kickoff()
 }
