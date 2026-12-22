@@ -1066,6 +1066,7 @@ function killMob(m){
   kills++;killsBy[m.type]=(killsBy[m.type]||0)+1;SFX.kill();burst(m.x,m.y-8,m.type==='skel'?'#ece6d6':m.type==='golem'||m.type==='king'?'#8a8478':m.type==='bat'?'#6a4a8a':m.type==='bog'?'#a066d0':'#7ce765',m.d.boss?40:12,m.d.boss?120:70);
   gainXp(m.d.xp,m.x,m.y);
   const n=m.d.boss?12:1;for(let i=0;i<n;i++){const k=rnd();if(k<.72||m.d.boss)drops.push({x:m.x,y:m.y-4,vx:(rnd()-.5)*90,vy:(rnd()-.5)*90,kind:'coin',v:m.d.boss?5:m.type==='golem'?4:m.type==='skel'||m.type==='bog'?2:1,t:0});else if(k<.88)drops.push({x:m.x,y:m.y-4,vx:0,vy:0,kind:'heart',t:0})}
+  if(m.warden){realm.wardens=(realm.wardens||0)+1;P.coins+=25;relic(2);toast('Moor Warden defeated · 25 coins and a relic','#ffd886')}
   if(m.elite){realm.elites=(realm.elites||0)+1;for(let i=0;i<5;i++)drops.push({x:m.x,y:m.y-4,vx:(rnd()-.5)*110,vy:(rnd()-.5)*110,kind:'coin',v:3,t:0});relic(1);toast('Elite '+m.d.name.toLowerCase()+' defeated','#ffcf6a')}
   if(m.d.boss)wonFight(m);
   else if(m.type==='gold'||rnd()<(act(0)?.55:.065))relic(m.type==='gold'?2:act(0)?1:0)
@@ -1100,9 +1101,21 @@ function spawn(){
   for(let k=0;k<8;k++){const a=rnd()*Math.PI*2,d=170+rnd()*90,x=P.x+Math.cos(a)*d,y=P.y+Math.sin(a)*d;
     if(x<20||y<20||x>MW*T-20||y>MH*T-20)continue;const t=tileAt(x,y);if(t<2||SOLID[t]||solid(x,y,7))continue;
     if(Math.abs(x-P.x)<W/2+24&&Math.abs(y-P.y)<H/2+24||coop.closest({x,y})<150)continue;
-    if(Math.hypot(x-camp.x,y-camp.y)<110)continue;const m=mkMob(biomeMob(t),x,y);if(P.lvl>=3&&rnd()<.07)makeElite(m);mobs.push(m);return}}
+    if(Math.hypot(x-camp.x,y-camp.y)<110)continue;const m=mkMob(biomeMob(t),x,y);if(P.lvl>=3&&rnd()<.07)makeElite(m);if(wardenDue(m))makeWarden(m);mobs.push(m);return}}
+// A named wandering miniboss walks the island every third night from level 4.
+const wardenDue=m=>isNight()&&P.lvl>=4&&cycle()%3===2&&realm.wardenDay!==cycle()&&!m.d.fly&&!coop.guest()&&!mobs.some(o=>o.warden);
+function makeWarden(m){makeElite(m);m.warden=true;m.max=m.hp=m.d.hp*7+P.lvl*3;m.slamCD=1.5;realm.wardenDay=cycle();toast('The Moor Warden walks tonight · '+m.d.name,'#ff9a5a');say('A heavy step echoes across the moor. Something hunts tonight.')}
 let prints=[],stepAt=null;
+let stepSound=null,stepN=0;
+function stepSfx(){
+ if(state!=='play'||!P.moving&&!(held('left')||held('right')||held('up')||held('down')))return;
+ if(stepSound&&Math.hypot(P.x-stepSound.x,P.y-stepSound.y)<15)return;stepSound={x:P.x,y:P.y};stepN++;
+ const t=world[cell(P)],j=(stepN%3)*40;
+ if(t<2)beep(260+j,.07,'sine',.008,140);else if(t===14)beep(900+j,.05,'triangle',.006,500);else if(t===2)beep(700+j,.04,'sine',.005,350);
+ else if(t===11||t===7||t===9||t>=16)beep(180+j,.035,'square',.006,120);else beep(420+j,.03,'triangle',.005,260)
+}
 function footprints(dt){
+ stepSfx();
  for(const f of prints)f.t-=dt;if(prints.length&&prints[0].t<=0)prints=prints.filter(f=>f.t>0);
  if(state!=='play'||!motion)return;const t=world[cell(P)];if(t!==14&&t!==2){stepAt=null;return}
  if(!stepAt||Math.hypot(P.x-stepAt.x,P.y-stepAt.y)>7){const side=prints.length%2?2:-2,a=Math.atan2(P.y-(stepAt?.y??P.y),P.x-(stepAt?.x??P.x));
@@ -1121,6 +1134,7 @@ const FEATS=[
  ['Mason','Restore every ruin',()=>[realm.lit.length,ruins.length||5]],
  ['Kingbreaker','Defeat the Golem King',()=>[realm.won.king?1:0,1]],
  ['Sealbreaker','Claim five crown seals',()=>[seals(),5]],
+ ['Warden’s bane','Defeat the Moor Warden',()=>[Math.min(1,realm.wardens||0),1]],
  ['Sailor','Build a boat',()=>[realm.boat?1:0,1]]
 ];
 let featT=0;
@@ -1254,7 +1268,7 @@ function enemyStep(dt){
   // separation
   for(let i=0;i<mobs.length;i++)for(let j=i+1;j<mobs.length;j++){const a=mobs[i],b=mobs[j],dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1,min=a.d.r+b.d.r+2;
     if(d<min){const push=(min-d)/2/d;move(a,-dx*push,-dy*push,a.d.r,a.d.fly);move(b,dx*push,dy*push,b.d.r,b.d.fly)}}
-  reap();mobs=mobs.filter(m=>m.d.boss||m.raid||m.type==='gold'||coop.keep(m));
+  reap();mobs=mobs.filter(m=>m.d.boss||m.raid||m.warden||m.type==='gold'||coop.keep(m));
   // drops
   for(const o of drops)coop.around(o,()=>{o.t+=dt;o.x+=o.vx*dt;o.y+=o.vy*dt;o.vx*=Math.pow(.02,dt);o.vy*=Math.pow(.02,dt);
     const d=Math.hypot(P.x-o.x,P.y-4-o.y);if(state==='play'&&o.t>.3&&d>0&&d<(P.magnet?80:40)){o.x+=(P.x-o.x)/d*120*dt;o.y+=(P.y-4-o.y)/d*120*dt}
@@ -1281,7 +1295,8 @@ function drawMob(m,ox,oy){
     cx.drawImage(CROWN,Math.round(m.x-ox-10),y-6,20,8);
     glow(x+w/2,y+h*.56,10,'rgba(255,79,20,.32)')
   }
-  if(m.elite){PXF(cx,'#ffcf6a',x+w/2-1,y-9,3,3);glow(x+w/2,y+h*.6,12,'rgba(255,200,80,.35)')}
+  if(m.warden){cx.drawImage(CROWN,Math.round(m.x-ox-7),y-12,14,6)}else if(m.elite){PXF(cx,'#ffcf6a',x+w/2-1,y-9,3,3)}
+  if(m.elite){glow(x+w/2,y+h*.6,12,'rgba(255,200,80,.35)')}
   if(m.wind>0&&Math.floor(m.t*10)%2){PXF(cx,'#2a0f1e',x+w/2-2,y-14,5,9);PXF(cx,'#ff5a4a',x+w/2-1,y-13,3,5);PXF(cx,'#ff5a4a',x+w/2-1,y-7,3,2)}
   const mx=m.max||d.hp;if(!d.boss&&m.hp<mx){cx.fillStyle='#1b1420';cx.fillRect(x+2,y-3,12,3);cx.fillStyle=m.elite?'#ffb33a':'#e8433a';cx.fillRect(x+3,y-2,Math.ceil(10*m.hp/mx),1)}}
 function drawPlayer(ox,oy){
@@ -1923,8 +1938,8 @@ function drawHUD(){
  chart();
  {const ns=coop.status();let nb=$('netbadge');if(!nb){nb=document.createElement('div');nb.id='netbadge';$('hud').append(nb)}const nt=ns?ns.label:'';if(nb.textContent!==nt){nb.textContent=nt;nb.className=ns?ns.tone:''}}
  {let b=$('savebadge');if(!b){b=document.createElement('div');b.id='savebadge';$('hud').append(b)}const txt=!storageOK?'Not saving':savedFlash>0?'Saved':'';if(b.textContent!==txt)b.textContent=txt;b.classList.toggle('bad',!storageOK)}
- const k=mobs.find(m=>m.d.boss&&m.aggro&&dist(m)<240);
- $('bossbar').hidden=!!(!k);$('hints').hidden=!!k;if(k){const bar=$('bossbar');bar.firstChild.nodeValue=k.d.name;bar.lastElementChild.max=k.max||k.d.hp;bar.lastElementChild.value=k.hp;if(k.phase>1)bar.firstChild.nodeValue=k.d.name+' · Phase '+k.phase}
+ const k=mobs.find(m=>(m.d.boss||m.warden)&&m.aggro&&dist(m)<240);
+ $('bossbar').hidden=!!(!k);$('hints').hidden=!!k;if(k){const bar=$('bossbar');bar.firstChild.nodeValue=k.warden?'Moor Warden':k.d.name;bar.lastElementChild.max=k.max||k.d.hp;bar.lastElementChild.value=k.hp;if(k.phase>1)bar.firstChild.nodeValue=k.d.name+' · Phase '+k.phase}
  const msg=toasts.map(o=>o.txt).join('|');
  if(msg!==noticeStamp){noticeStamp=msg;$('notes').replaceChildren();for(const o of toasts){const div=document.createElement('div');div.textContent=o.txt;div.style.color=o.col;$('notes').append(div)}}
  const near=(a,d=26)=>Math.hypot(a.x-P.x,a.y-P.y)<d;
@@ -2531,7 +2546,7 @@ function zone(x,y,r,t,dmg,col){zones.push({x,y,r,t,max:t,dmg:Math.max(1,dmg),col
 function makeElite(m){m.elite=true;m.max=m.hp=Math.round(m.d.hp*2.6);m.slamCD=2+rnd()*2}
 function tactics(m,d,a,range,dt){
  m.cd=(m.cd??1+rnd())-dt;
- if(m.elite){m.slamCD-=dt;if(m.slamCD<=0&&range<60){m.slamCD=4.2;zone(m.x,m.y,34,.85,d.dmg+1,'#ffcf6a')}}
+ if(m.elite){m.slamCD-=dt;if(m.slamCD<=0&&range<(m.warden?90:60)){m.slamCD=m.warden?3:4.2;zone(m.x,m.y,m.warden?48:34,m.warden?1:.85,d.dmg+(m.warden?2:1),m.warden?'#ff7a4a':'#ffcf6a');if(m.warden&&m.hp<m.max/2)zone(P.x,P.y,18,1.1,d.dmg+1,'#ff7a4a')}}
  if(m.lunge>0){m.lunge-=dt;m.tvx=m.lx*150;m.tvy=m.ly*150;return true}
  if(m.wind>0){
   m.wind-=dt;m.tvx=m.tvy=0;
@@ -4436,7 +4451,7 @@ const coop=(()=>{
   const actors=[...slots.values()].filter(u=>u.p).map(u=>{
    const p=u.p;return {id:u.id,x:p.x,y:p.y,dir:p.dir,hp:p.hp,moving:p.moving,anim:p.anim,dash:p.dash,swing:p.swing,weapon:u.id?u.weapon:realm.weapon,slot:u.id?u.equipped:equipped,inv:p.inv}
   });
-  return {k:'frame',actors,time,petObj,roamer,shots:shots.map(({seen,...o})=>o),rings,drops,texts:texts.slice(-22),zones:zones.map(z=>[z.x|0,z.y|0,z.r,+z.t.toFixed(2),z.max,z.col]),mobs:mobs.map(m=>[m.type,m.x,m.y,m.hp,m.hurt,m.t,m.st,m.aggro,m.moving,m.freeze||0,m.special||0,m.max||m.d.hp,m.elite?1:0,Math.max(0,m.wind||0),m.phase||1])}
+  return {k:'frame',actors,time,petObj,roamer,shots:shots.map(({seen,...o})=>o),rings,drops,texts:texts.slice(-22),zones:zones.map(z=>[z.x|0,z.y|0,z.r,+z.t.toFixed(2),z.max,z.col]),mobs:mobs.map(m=>[m.type,m.x,m.y,m.hp,m.hurt,m.t,m.st,m.aggro,m.moving,m.freeze||0,m.special||0,m.max||m.d.hp,m.elite?(m.warden?2:1):0,Math.max(0,m.wind||0),m.phase||1])}
  }
  function transmit(){
   if(slots.size<2)return;
@@ -4532,7 +4547,7 @@ const coop=(()=>{
   if(d.k==='tiles'){for(let i=0;i<d.patch.length;i+=2)paintTile(d.patch[i],d.patch[i+1]);return}
   if(d.k==='frame'){
    time=d.time;shots=d.shots;petObj=d.petObj;roamer=d.roamer;drops=d.drops;texts=d.texts;rings=d.rings;
-   mobs=d.mobs.filter(a=>MOBS[a[0]]).map(([type,x,y,hp,hurt,t,st,aggro,moving,freeze,special,max,elite,wind,phase])=>({type,d:MOBS[type],x,y,hp,hurt,t,st,aggro,moving,freeze,special,max,elite:!!elite,wind,phase}));
+   mobs=d.mobs.filter(a=>MOBS[a[0]]).map(([type,x,y,hp,hurt,t,st,aggro,moving,freeze,special,max,elite,wind,phase])=>({type,d:MOBS[type],x,y,hp,hurt,t,st,aggro,moving,freeze,special,max,elite:!!elite,warden:elite===2,wind,phase}));
    if(Array.isArray(d.zones))zones=d.zones.map(([x,y,r,t,max,col])=>({x,y,r,t,max,col,done:true,remote:true}));
    for(const o of d.actors){
     const u=slots.get(o.id);if(!u)continue;
@@ -4675,7 +4690,7 @@ window.__wm={
  island:seed=>{newGame({seed});return {...worldReport,issues:validateWorld(),seed,chests:chests.length}},
  player:()=>P,state:v=>{if(v)state=v;return state},camp:()=>({...camp}),canWalk:(x,y)=>canWalk(x,y,5),tile:(x,y)=>tileAt(x,y),
  pockets:()=>findPockets().pockets.map(p=>({n:p.q.length,x:p.q[0]%MW,y:(p.q[0]/MW)|0,t:world[p.q[0]]})),save:()=>save(),validate:()=>validateWorld(),party:()=>coop.debug,give:(w,s)=>{materials[0]+=w;materials[1]+=s;lastScreen="";return [...materials]},netStatus:()=>coop.status(),
- mob:(type,x,y,elite)=>{const m=mkMob(type,x,y);m.tag=1;if(elite)makeElite(m);m.aggro=true;mobs.push(m);return mobs.length},
+ mob:(type,x,y,elite)=>{const m=mkMob(type,x,y);m.tag=1;if(elite===2)makeWarden(m);else if(elite)makeElite(m);m.aggro=true;mobs.push(m);return mobs.length},
  mobs:()=>mobs.map(m=>({tag:!!m.tag,boss:!!m.d.boss,type:m.type,x:m.x,y:m.y,hp:m.hp,max:m.max,elite:!!m.elite,phase:m.phase||1,inside:!m.d.fly&&!m.d.boss&&solid(m.x,m.y,Math.max(2,(m.d.r||5)-2))})),
  clearMobs:()=>{mobs=mobs.filter(m=>m.d.boss)},zones:()=>zones.length,
  tick:(sec)=>{const n=Math.round(sec*60);for(let i=0;i<n;i++){enemyStep(1/60);fightTick(1/60)}},

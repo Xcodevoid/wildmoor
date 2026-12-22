@@ -37,6 +37,11 @@
 - Elemental weaknesses and resistances, listed in the bestiary.
 - Enemies no longer spawn on screen or next to a player.
 
+- **The Moor Warden**, a wandering miniboss, appears every third night from level 4.
+
+### Audio
+- Footsteps change with the terrain. Separate effects and music volume.
+
 ### Co-op
 - Guests reconnect automatically and keep their seat and hero.
 - Connection and latency badge.

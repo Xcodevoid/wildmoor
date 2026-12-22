@@ -65,12 +65,30 @@ Legend: [x] done and tested · [~] partly done · [ ] not started
 - [ ] Party storage chest and player-to-player trading (resources are already shared by design)
 
 ### Phase 4 — Expansion
-- [ ] Realms in the Expedition mode: richer terrain and a miniboss per realm
-- [ ] Wandering miniboss on the main island
+- [x] Wandering miniboss: the Moor Warden (a named elite of the local enemy type, 7× HP, crown, wide slams, targeted strikes below half health) walks every third night from level 4. It gives 25 coins and a relic, has an achievement, and is synced to guests.
+- [ ] Six new realms (Ashen Caldera, Hollow Depths, Crystal Abyss, Rotting Kingdom, Celestial Isles, Void Dominion) are **not implemented**. The Realms arena mode still has its three original regions (Cinderforge, Sunken Spire, Starless Citadel). This is the largest remaining item.
+- [ ] Villages, mines, bandit camps, fishing, wildlife and treasure-map puzzles beyond what the game already had
 
 ### Phase 5 — Polish
-- [ ] Terrain-based footstep sounds
+- [x] Terrain footsteps (water, snow, sand, stone, grass), scaled by the effects volume
+- [x] Status badges moved clear of touch controls on phones
 - [ ] Keybinding editor
+- [ ] Separate combat and boss music per biome (the existing adaptive score already switches for fights and bosses)
+- [ ] Weapon trails and death animations beyond the current bursts
+
+## Test results (latest run)
+
+| Test | Result |
+| --- | --- |
+| `worldgen.test.cjs 100` | 100/100 islands valid after repair; trees −52.7%, rocks −51.1%; ~58 ms per island. The original generator left walled-off pockets on all 100. |
+| `movement.test.cjs 10` | 490/490 walks from camp to every important place, lore stone and campsite succeed with real input and collision |
+| `combat.test.cjs 8` | Enemies close in around forest on every island; none end inside solid tiles |
+| `save-compat.test.cjs` | A save written by the original release loads with progress intact; a corrupt save is kept; a backup restores |
+| `smoke.test.cjs` | Desktop and iPhone 13 layouts, settings, map routing; no page errors |
+| `coop.test.cjs` | Two browser contexts through the local bridge: join, movement sync, latency, reconnect to the same seat and position, permissions |
+| Performance | 60 fps idle, p95 frame 16.8 ms (same as the original build); enemy simulation 0.14 ms per frame with 38 enemies |
+
+Not covered by automation: real WebRTC through `0.peerjs.com` across two networks (the sandbox cannot reach it), Safari and Firefox, and physical phones.
 
 ## Technical decisions
 
