@@ -54,13 +54,15 @@ Legend: [x] done and tested · [~] partly done · [ ] not started
 - [x] Co-op: guests in menus are not attacked (their pose carries a busy flag)
 - [x] Settings: effects volume, music volume, night brightness, interface size, message duration
 
-### Phase 3 — Depth (next)
-- [ ] Lore stones and a journal page that collects them
-- [ ] Campsites (rest point + waystone) in each biome
-- [ ] Bulk sell with protected (favourite) items; sort and filter in the bag
-- [ ] Party storage chest at camp; trading between players
-- [ ] Achievements page
-- [ ] Footprints in snow and sand
+### Phase 3 — Depth
+- [x] Eight lore stones per island telling the clans' story; reading all of them grants a relic
+- [x] Six campsites per island in cleared glades: rest to heal, discover to unlock fast travel
+- [x] Landmarks are placed on reachable ground, included in validation, and walked to in the movement test
+- [x] Surplus selling with a confirmation step and a 20 wood / 20 stone reserve for building
+- [x] Twelve achievements derived from existing progress (old saves unlock them on load)
+- [x] Footprints in snow and sand (off with reduced motion)
+- [ ] Bag sorting/filtering, favourites and drag-and-drop (the bag holds tools and gear only, so this was deprioritised)
+- [ ] Party storage chest and player-to-player trading (resources are already shared by design)
 
 ### Phase 4 — Expansion
 - [ ] Realms in the Expedition mode: richer terrain and a miniboss per realm

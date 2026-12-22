@@ -145,6 +145,17 @@ function shopStatus(msg,success){
  if(success){SFX.coin();persist();lastScreen=''}
  else beep(140,.12,'square',.035)
 }
+// Bulk selling keeps a reserve for building, and asks once before trading.
+const RESERVE=20;let surplusArmed=0;
+function surplusOffer(){const wood=Math.max(0,Math.floor((materials[0]-RESERVE)/3)),stone=Math.max(0,Math.floor((materials[1]-RESERVE)/2));return {wood,stone,coins:wood*3+stone*4}}
+function sellSurplus(confirmed){
+ if(coop.action('surplus',1))return;
+ const o=surplusOffer();
+ if(!o.coins)return shopStatus('Nothing to spare · '+RESERVE+' wood and stone are kept for building.',false);
+ if(!confirmed&&performance.now()>surplusArmed){surplusArmed=performance.now()+4000;lastScreen='';return shopStatus('Press again to sell '+o.wood*3+' wood and '+o.stone*2+' stone for '+o.coins+' coins.',false)}
+ surplusArmed=0;materials[0]-=o.wood*3;materials[1]-=o.stone*2;P.coins+=o.coins;
+ shopStatus('Sold '+o.wood*3+' wood and '+o.stone*2+' stone for '+o.coins+' coins.',true)
+}
 function buy(w){if(coop.action('buy',[shopTab,shopStock().indexOf(w)]))return;
  if(state!=='shop'||!w)return;
  if(w.resource!==undefined){
@@ -219,6 +230,7 @@ function shopView(el){
  });
  const foot=document.createElement('div');foot.className='shopfoot';el.append(foot);
  const info=document.createElement('div');info.id='shopinfo';info.setAttribute('role','status');foot.append(info);
+ {const o=surplusOffer();const b=button(foot,performance.now()<surplusArmed?'Confirm · +'+o.coins+' coins':'Sell surplus',()=>sellSurplus(),'row exitShop');b.title='Sell wood and stone above '+RESERVE+' each';if(!o.coins)b.classList.add('poor')}
  button(foot,'Leave Shop',closePanel,'row exitShop')
 }
 function updateMarketUI(){
@@ -850,7 +862,7 @@ function migrateSave(d){
   out.p=p
  }else delete out.p;
  if(out.realm&&(typeof out.realm!=='object'||Array.isArray(out.realm)))delete out.realm;
- if(out.realm)for(const k of ['town','saved','lit','found','mined','rocks'])if(k in out.realm&&!Array.isArray(out.realm[k]))delete out.realm[k];
+ if(out.realm)for(const k of ['town','saved','lit','found','mined','rocks','lore','camps','feats'])if(k in out.realm&&!Array.isArray(out.realm[k]))delete out.realm[k];
  if(out.realm&&Array.isArray(out.realm.town))out.realm.town=out.realm.town.filter(h=>h&&Number.isFinite(h.x)&&Number.isFinite(h.y)&&typeof h.type==='string');
  if(!Array.isArray(out.opened))out.opened=[];
  out.opened=out.opened.filter(Number.isInteger);
@@ -1054,7 +1066,7 @@ function killMob(m){
   kills++;killsBy[m.type]=(killsBy[m.type]||0)+1;SFX.kill();burst(m.x,m.y-8,m.type==='skel'?'#ece6d6':m.type==='golem'||m.type==='king'?'#8a8478':m.type==='bat'?'#6a4a8a':m.type==='bog'?'#a066d0':'#7ce765',m.d.boss?40:12,m.d.boss?120:70);
   gainXp(m.d.xp,m.x,m.y);
   const n=m.d.boss?12:1;for(let i=0;i<n;i++){const k=rnd();if(k<.72||m.d.boss)drops.push({x:m.x,y:m.y-4,vx:(rnd()-.5)*90,vy:(rnd()-.5)*90,kind:'coin',v:m.d.boss?5:m.type==='golem'?4:m.type==='skel'||m.type==='bog'?2:1,t:0});else if(k<.88)drops.push({x:m.x,y:m.y-4,vx:0,vy:0,kind:'heart',t:0})}
-  if(m.elite){for(let i=0;i<5;i++)drops.push({x:m.x,y:m.y-4,vx:(rnd()-.5)*110,vy:(rnd()-.5)*110,kind:'coin',v:3,t:0});relic(1);toast('Elite '+m.d.name.toLowerCase()+' defeated','#ffcf6a')}
+  if(m.elite){realm.elites=(realm.elites||0)+1;for(let i=0;i<5;i++)drops.push({x:m.x,y:m.y-4,vx:(rnd()-.5)*110,vy:(rnd()-.5)*110,kind:'coin',v:3,t:0});relic(1);toast('Elite '+m.d.name.toLowerCase()+' defeated','#ffcf6a')}
   if(m.d.boss)wonFight(m);
   else if(m.type==='gold'||rnd()<(act(0)?.55:.065))relic(m.type==='gold'?2:act(0)?1:0)
 }
@@ -1089,7 +1101,35 @@ function spawn(){
     if(x<20||y<20||x>MW*T-20||y>MH*T-20)continue;const t=tileAt(x,y);if(t<2||SOLID[t]||solid(x,y,7))continue;
     if(Math.abs(x-P.x)<W/2+24&&Math.abs(y-P.y)<H/2+24||coop.closest({x,y})<150)continue;
     if(Math.hypot(x-camp.x,y-camp.y)<110)continue;const m=mkMob(biomeMob(t),x,y);if(P.lvl>=3&&rnd()<.07)makeElite(m);mobs.push(m);return}}
+let prints=[],stepAt=null;
+function footprints(dt){
+ for(const f of prints)f.t-=dt;if(prints.length&&prints[0].t<=0)prints=prints.filter(f=>f.t>0);
+ if(state!=='play'||!motion)return;const t=world[cell(P)];if(t!==14&&t!==2){stepAt=null;return}
+ if(!stepAt||Math.hypot(P.x-stepAt.x,P.y-stepAt.y)>7){const side=prints.length%2?2:-2,a=Math.atan2(P.y-(stepAt?.y??P.y),P.x-(stepAt?.x??P.x));
+  prints.push({x:P.x-Math.sin(a)*side,y:P.y+Math.cos(a)*side,t:t===14?14:7,snow:t===14});stepAt={x:P.x,y:P.y};if(prints.length>90)prints.shift()}
+}
+// Achievements are derived from progress the save already records, so old saves unlock them on load.
+const FEATS=[
+ ['First blood','Defeat an enemy',()=>[Math.min(1,Object.values(killsBy).reduce((a,b)=>a+(+b||0),0)),1]],
+ ['Monster hunter','Defeat 100 enemies',()=>[Math.min(100,Object.values(killsBy).reduce((a,b)=>a+(+b||0),0)),100]],
+ ['Treasure seeker','Open 10 chests',()=>[Math.min(10,openedCount()),10]],
+ ['Cartographer','Map half the island',()=>[Math.min(50,Math.floor(exLand/landCount*100)),50]],
+ ['Loremaster','Read every lore stone',()=>[(realm.lore||[]).length,lore.length||8]],
+ ['Wayfarer','Discover every campsite',()=>[(realm.camps||[]).length,campsites.length||6]],
+ ['Elite slayer','Defeat 5 elite enemies',()=>[Math.min(5,realm.elites||0),5]],
+ ['Rescuer','Rescue every survivor',()=>[realm.saved.length,3]],
+ ['Mason','Restore every ruin',()=>[realm.lit.length,ruins.length||5]],
+ ['Kingbreaker','Defeat the Golem King',()=>[realm.won.king?1:0,1]],
+ ['Sealbreaker','Claim five crown seals',()=>[seals(),5]],
+ ['Sailor','Build a boat',()=>[realm.boat?1:0,1]]
+];
+let featT=0;
+function featTick(dt){
+ if((featT-=dt)>0||coop.guest())return;featT=1.5;realm.feats=realm.feats||[];
+ FEATS.forEach(([n],i)=>{if(realm.feats.includes(i))return;const [a,b]=FEATS[i][2]();if(a>=b){realm.feats.push(i);toast('Achievement · '+n,'#ffd886');SFX.lvl()}})
+}
 function update(dt){
+ footprints(dt);if(state==='play')featTick(dt);
   titleT+=dt;menuT+=dt;
   if(state==='guide')return;
   if(state==='build'){planTick();return}
@@ -1515,6 +1555,7 @@ function render(){
     }
   }
   worldDecor(list,ox,oy);coop.avatars(list,ox,oy);
+  for(const f of prints){const a=Math.min(1,f.t/3);PXF(cx,f.snow?`rgba(120,140,175,${.5*a})`:`rgba(120,85,45,${.35*a})`,Math.round(f.x-ox)-1,Math.round(f.y-oy)-1,2,2)}
   for(const z of zones){const k=1-Math.max(0,z.t)/z.max,zx=Math.round(z.x-ox),zy=Math.round(z.y-oy);
    cx.save();cx.globalAlpha=.18+.3*k;cx.fillStyle=z.col;cx.beginPath();cx.ellipse(zx,zy,z.r*k,z.r*k*.55,0,0,7);cx.fill();
    cx.globalAlpha=.85;cx.strokeStyle=z.col;cx.lineWidth=1;cx.beginPath();cx.ellipse(zx,zy,z.r,z.r*.55,0,0,7);cx.stroke();cx.restore()}
@@ -1549,13 +1590,14 @@ function toolsUI(){
 }
 function menuItems(){
  const entry=(l,a,v)=>({l,a,v}),sub=(l,id)=>entry(l,()=>go(id)),ret=entry('Back',back),
- settings=[sub('How to Play','help'),sub('Bestiary','beasts'),sub('Settings','settings')];
+ settings=[sub('How to Play','help'),sub('Bestiary','beasts'),inGame&&sub('Achievements','feats'),sub('Settings','settings')];
  const toggle=(l,k)=>entry(l,()=>{SET[k]=!SET[k];saveSet();toolsUI();lastScreen=''},SET[k]?'On':'Off');
  const cycle2=(l,k,list,unit,name)=>entry(l,()=>{const i=list.indexOf(SET[k]);SET[k]=list[(i+1)%list.length];saveSet();applyUI();lastScreen='';if(k==='sfx')beep(784,.12,'triangle')},name?name(SET[k]):SET[k]+unit);
  switch(menu.screen){
  case 'main':return [hasSave&&entry('Continue',resume),entry('New Game',()=>hasSave?go('confirm'):startNew()),entry('Play Online',()=>coop.home()),entry('Realms',raids.kickoff),...settings].filter(Boolean);
  case 'inventory':return [...toolNames.map((l,i)=>entry(l,()=>equip(i))),ret];
  case 'pause':return [entry('Resume',resume),entry('Inventory',inventory),entry('Kingdom',()=>openGuide()),entry(coop.active()?'Party':'Play Online',()=>coop.active()?coop.room():coop.home()),...(!coop.active()?[entry('Realms',raids.kickoff)]:[]),entry('World Map',()=>{state='map'}),entry('Quest Journal',journal),entry('Unstuck',unstuck),...settings,entry(coop.guest()?'Leave island':storageOK?'Save & Quit':'Return to Title',()=>{if(coop.guest()){coop.exit();return}if(coop.host())coop.exit();persist();hasSave=true;inGame=false;menu={screen:'main',sel:0,stack:[]}})];
+ case 'feats':return [...FEATS.map(([n,d,f],i)=>{const [a,b]=f(),done=(realm.feats||[]).includes(i)||a>=b;return entry((done?'★ ':'')+n+' · '+d,()=>{},done?'Done':a+'/'+b)}),ret];
  case 'confirm':return [ret,entry('Replace Island',()=>{rotateBackup();startNew()})];
  case 'savedata':return [entry('Export save',exportSave),!coop.active()&&entry('Import save',chooseImport),!coop.active()&&sub('Restore backup','restore'),ret].filter(Boolean);
  case 'import':return [ret,entry('Replace with file',applyImport)];
@@ -1599,7 +1641,7 @@ function showPanel(){
  paragraph=s=>el.insertAdjacentHTML('beforeend','<p>'+s+'</p>'),
  row=(a,b)=>el.insertAdjacentHTML('beforeend','<div class="entry"><span>'+a+'</span><b>'+b+'</b></div>');
  if(state==='menu'){
-   heading({inventory:'Inventory',pause:'Paused',settings:'Settings',help:'How to Play',beasts:'Bestiary',confirm:'New Island?',savedata:'Save Data',import:'Import Save?',restore:'Restore Backup?'}[m]);
+   heading({inventory:'Inventory',pause:'Paused',settings:'Settings',help:'How to Play',beasts:'Bestiary',feats:'Achievements',confirm:'New Island?',savedata:'Save Data',import:'Import Save?',restore:'Restore Backup?'}[m]);
    if(bootNote&&['savedata','import','restore','main'].includes(m))paragraph(bootNote.replace(/[<>&]/g,''));
    if(m==='savedata')paragraph('Download your island as a file, or load one. The game also keeps two automatic backups.');
    if(m==='import')paragraph('Your current island will be replaced by the file. A backup of it is kept.');
@@ -1676,6 +1718,8 @@ function symbol(g,k,x,y){
  if(k==='survivor'){r('#f4c79e',-1,-2,3,2);r('#8a3a5a',-2,0,5,2);r('#ffdf77',0,-3,1,1)}
  if(k==='home'){r('#e04437',-2,-1,5,1);r('#e04437',-1,-2,3,1);r('#ffd38a',-2,0,5,2);r('#5a3328',0,1,1,1)}
  if(k==='x'){for(let j=-2;j<=2;j++){r('#c2392f',j,j);r('#c2392f',j,-j)}}
+ if(k==='fire'){r('#ff8a2e',-1,-2,3,3);r('#ffd84a',0,-1,1,2);r('#7a5233',-2,1,5,1)}
+ if(k==='lore'||k==='loreRead'){r(k==='lore'?'#c9b6ff':'#7d77a0',-1,-2,3,5)}
  if(k==='won'){r('#47d9ac',-2,-2,5,4);r('#d9fff0',-1,-1,3,1)}
 }
 function chart(){
@@ -1709,12 +1753,14 @@ function placeNames(){
  clans.forEach((id,i)=>list.push({n:lands[i],o:waypoints[i],k:realm.won[id]?'won':'king'}));
  list.push({n:'Waterfall',o:sites.falls,k:'cave'},{n:'Moon altar',o:sites.lantern,k:'shrine'});
  if(realm.lootMap)list.push({n:'Buried treasure',o:realm.lootMap,k:'x'});
+ for(const c of campsites)list.push({n:c.n,o:c,k:'fire'});
  return list.filter(p=>p.k==='king'||p.k==='won'||explored[cell(p.o)])
 }
 function waystones(){
  const list=[{n:'Camp',o:{x:camp.x,y:camp.y+32}}];
  sites.outposts.forEach((o,i)=>{if(realm.saved.includes(i))list.push({n:people[i]+'’s hamlet',o:{x:o.x,y:o.y+22}})});
  realm.lit.forEach(i=>{const u=ruins[i];if(u)list.push({n:'Ruin of '+ruinNames[i],o:at(u.tx,u.ty+2)})});
+ for(const c of campsites)if((realm.camps||[]).includes(c.i))list.push({n:c.n,o:{x:c.x,y:c.y+18}});
  if(realm.won.thorn)list.push({n:lands[0],o:{x:sites.thorn.x,y:sites.thorn.y+30}});
  if(realm.won.king)list.push({n:lands[4],o:{x:boss.x,y:boss.y+30}});
  return list
@@ -1784,6 +1830,8 @@ function drawAtlas(){
  waypoints.forEach((p,i)=>{if(!realm.won[clans[i]]&&(i!==5||seals()===5))dot('king',p.x>>4,p.y>>4)});
  sites.outposts.forEach((o,i)=>{if(explored[cell(o)])dot(realm.saved.includes(i)?'home':'survivor',o.x>>4,o.y>>4)});
  if(explored[cell(merch)])dot('shop',(merch.x>>4)+1,merch.y>>4);
+ for(const c of campsites)if(explored[cell(c)])dot('fire',c.x>>4,c.y>>4);
+ for(const o of lore)if(explored[cell(o)])dot((realm.lore||[]).includes(o.i)?'loreRead':'lore',o.x>>4,o.y>>4);
  if(realm.lootMap&&explored[cell(realm.lootMap)])dot('x',realm.lootMap.x>>4,realm.lootMap.y>>4);
  dot('camp',camp.x>>4,camp.y>>4);
  coop.map(g,ox,oy,k,true);
@@ -1813,7 +1861,7 @@ function mapPanel(el){
  const explain=()=>{planRoute(true);info.textContent=(pin?route.note:(touch?'Tap':'Click')+' to set a waypoint · drag to pan · '+(touch?'long-press':'right-click')+' to ping your party')+'   ·   '+Math.floor(exLand/landCount*100)+'% mapped · '+openedCount()+'/'+chests.length+' chests'};
  explain();
  const legend=document.createElement('div');legend.className='legend';el.append(legend);
- for(const [key,l]of [['you','You'],['camp','Camp'],['shop','Shop'],['chest','Chest'],['king','Guardian'],['ruin','Ruin'],['survivor','Survivor'],['home','Hamlet'],['pin','Waypoint']]){
+ for(const [key,l]of [['you','You'],['camp','Camp'],['shop','Shop'],['chest','Chest'],['king','Guardian'],['ruin','Ruin'],['fire','Campsite'],['lore','Lore stone'],['survivor','Survivor'],['home','Hamlet'],['pin','Waypoint']]){
   const span=document.createElement('span'),c=canvas(10,10);symbol(c.getContext('2d'),key,5,5);span.append(c,' '+l);legend.append(span)
  }
  for(const [t,l]of [[3,'Meadow'],[6,'Forest'],[7,'Hills'],[9,'Mountain'],[11,'Trail'],[1,'Water'],[14,'Snow']]){
@@ -2152,14 +2200,59 @@ function reachSet(extra=[]){
  return seen
 }
 function importantPlaces(){
+ const marks=[...lore.map((o,i)=>['Lore '+i,o]),...campsites.map(o=>[o.n,o])];
  const list=[['Camp',camp],['Merchant',merch],['Quest board',board],['Wolf',sites.wolf],['Cat',sites.cat],['Moon altar',sites.lantern],
   ['Golem King lair',boss],['Briar Court',sites.thorn],['Waterfall',sites.falls]];
  sites.outposts.forEach((o,i)=>list.push(['Survivor '+people[i],o]));
  ruins.forEach((u,i)=>list.push(['Ruin '+(i+1),at(u.tx,u.ty)]));
- chests.forEach((c,i)=>list.push(['Chest '+(i+1),c]));
+ chests.forEach((c,i)=>list.push(['Chest '+(i+1),c]));list.push(...marks);
  return list
 }
+// Landmarks • lore stones tell the island's story; campsites are rest points that become waystones.
+let lore=[],campsites=[];
+const LORE=[
+ ['The First Crown','Five clans once shared one crown. Each wore it for a season, and the island was green all year.'],
+ ['The Golem King','The mountain clan carved a guardian from living stone. When the crown split, the guardian took it for itself.'],
+ ['Thorn and Root','The briar clan planted hedges so deep that their roots still remember every path through the woods.'],
+ ['Salt Oath','The captains swore to guard the shore. Their ghost ships still sail when the tide is red.'],
+ ['The Frozen Vault','Under the northern ice, the clans hid what they could not agree to share.'],
+ ['Moonlight','The altar answers only at night. The old priests left gifts there for anyone who listens.'],
+ ['Black Isle','Five seals bind the eclipse. Break them all, and the last door opens.'],
+ ['Cartographer’s Note','Trails were cut so travellers would never be trapped. Follow the dirt, and you will find your way home.']
+];
+const CAMP_NAMES=['Fern Hollow','Driftwood Camp','Stonewatch','Mossy Ring','Sunfall Rest','Owl Clearing'];
+function placeLandmarks(){
+ const r=mulberry(seed*13+5),reach=reachSet(),taken=[camp,merch,board,boss,...chests.map(c=>at(c.tx,c.ty)),...sites.outposts,sites.falls,sites.lantern,sites.wolf,sites.cat,...ruins.map(u=>at(u.tx,u.ty))];
+ const pick=(n,minGap,test)=>{
+  const out=[];
+  for(let k=0;k<6000&&out.length<n;k++){
+   const tx=8+Math.floor(r()*(MW-16)),ty=8+Math.floor(r()*(MH-16)),i=ty*MW+tx,o=at(tx,ty);
+   if(!reach[i]||!test(world[i],o)||underground(o)||inArea('eclipse',o))continue;
+   if(dist(o,camp)<180||taken.some(p=>dist(p,o)<40)||out.some(p=>dist(p,o)<minGap))continue;
+   let open=0;for(let y=-1;y<=1;y++)for(let x=-1;x<=1;x++)if(walkTile(i+y*MW+x))open++;
+   if(open<8)continue;
+   out.push(o);taken.push(o)
+  }
+  return out
+ };
+ lore=pick(LORE.length,260,t=>t!==11).map((o,i)=>({...o,i}));
+ campsites=pick(CAMP_NAMES.length,380,t=>t===3||t===4||t===5||t===11||t===2).map((o,i)=>({...o,i,n:CAMP_NAMES[i]}));
+ for(const [list,rad] of [[campsites,2],[lore,1]])for(const o of list){const cx0=o.x>>4,cy0=o.y>>4;
+  for(let y=-rad;y<=rad;y++)for(let x=-rad;x<=rad;x++){if(x*x+y*y>rad*rad+1)continue;const i=(cy0+y)*MW+cx0+x;if(OBSTACLE(world[i]))openTile(i)}}
+}
+function readLore(s){
+ realm.lore=realm.lore||[];
+ const [title,text]=LORE[s.i];
+ if(!realm.lore.includes(s.i)){realm.lore.push(s.i);P.xp+=15;toast('Lore '+realm.lore.length+'/'+lore.length+' · '+title,'#d9c6ff');if(realm.lore.length===lore.length){relic(2);toast('Every lore stone read · relic found','#ffd886')}}
+ say(title+' · '+text)
+}
+function restAt(s){
+ realm.camps=realm.camps||[];
+ if(!realm.camps.includes(s.i)){realm.camps.push(s.i);toast(s.n+' discovered · fast travel unlocked','#8bf3ff')}
+ P.hp=P.maxHp;ring(s.x,s.y-6,26,'#ffb35a');say(s.n+' · You rest by the fire. Health restored.')
+}
 function shapeWorld(){
+ lore=[];campsites=[];
  const r=mulberry(seed*31+7),grove=makeNoise(seed*3+17),meadow=makeNoise(seed*5+29),report={trees0:0,trees1:0,rocks0:0,rocks1:0,walls:0,trail:0,pockets:0,carved:0,moved:0,issues:[]};
  for(const t of world){if(TREE(t))report.trees0++;if(t===8)report.rocks0++}
  report.before=validateWorld();report.pocketsBefore=findPockets().pockets.map(p=>[p.q.length,p.q[0]%MW,(p.q[0]/MW)|0,world[p.q[0]]]);
@@ -2213,7 +2306,7 @@ function shapeWorld(){
  {let open=0;const j=cell(boss);for(let y=-3;y<=3;y++)for(let x=-3;x<=3;x++)if(x*x+y*y<=10&&walkTile(j+y*MW+x))open++;if(open<24)clear(boss,3,false)}
  for(const t of world){if(TREE(t))report.trees1++;if(t===8)report.rocks1++}
  report.issues=validateWorld();
- baseWorld=world.slice();mapColors();
+ placeLandmarks();baseWorld=world.slice();mapColors();
  landCount=world.reduce((n,t)=>n+(t>1),0);exLand=explored.reduce((n,b,i)=>n+(b&&world[i]>1?1:0),0);
  worldReport=report;return report
 }
@@ -2718,6 +2811,8 @@ function nearestAction(){
  for(let i=0;i<village();i++)add(citizen(i),'Talk to '+people[realm.saved[i]],()=>{openGuide(4);say(people[realm.saved[i]]+' · '+(isNight()?'The bell rings at night. Keep the towers lit.':scripts[realm.saved[i]]))},16);
  for(const [i,u]of ruins.entries())if(!realm.lit.includes(i))add(at(u.tx,u.ty),'Restore ruin',()=>restoreRuin(i),31);
  add(roamer,'Traveling trader',()=>openGuide(5),20);
+ for(const o of lore)add(o,(realm.lore||[]).includes(o.i)?'Read again':'Read lore stone',()=>readLore(o),22);
+ for(const o of campsites)add(o,'Rest at '+o.n,()=>restAt(o),24);
  return actions.sort((a,b)=>dist(a.p)-dist(b.p))[0]
 }
 function useExtra(){
@@ -3024,6 +3119,12 @@ function worldDecor(list,ox,oy){
  if(!realm.egg&&!realm.eggAt&&!realm.pets[2])entity(sites.egg,extras.egg,13,13,'!');
  if(realm.pet>=0)entity({...petObj,y:petObj.y+Math.sin(time*8)*(realm.pet===2?3:1)-(realm.pet===2?9:0)},extras[['wolf','cat','dragon'][realm.pet]],17,13);
  if(isNight())entity(sites.lantern,extras.shrine,20,28,realm.secrets[cycle()]?'':'!');
+ for(const o of lore)add(o,(x,y)=>{oval(x,y,6,2,'#22193255');PXF(cx,'#3b3452',x-5,y-15,10,15);PXF(cx,'#6d6590',x-4,y-14,8,13);PXF(cx,'#8d86b0',x-4,y-14,8,2);
+  const read=(realm.lore||[]).includes(o.i);for(let k=0;k<4;k++)PXF(cx,read?'#a99fd0':'#c9b6ff',x-2+(k%2)*2,y-11+k*2,read?2:3,1);if(!read){glow(x,y-8,12,'#b49cff55');marker(x,y-24,'?','#d9c6ff')}});
+ for(const o of campsites)add(o,(x,y)=>{const known=(realm.camps||[]).includes(o.i);oval(x,y,10,3,'#22193255');
+  for(const [a,b]of [[-7,-1],[-3,1],[2,1],[6,-1],[-5,-4],[4,-4]])PXF(cx,'#7c7f8a',x+a,y+b,3,2);PXF(cx,'#6b4127',x-6,y-3,12,2);PXF(cx,'#8a5532',x-4,y-5,8,2);
+  const f=Math.floor(time*8)%3;PXF(cx,'#ff7b2e',x-3,y-9+f%2,6,5);PXF(cx,'#ffc84a',x-2,y-11+f,4,5);PXF(cx,'#fff2a8',x-1,y-9,2,3);glow(x,y-7,20,'#ff9a3a66');
+  PXF(cx,'#7a5233',x+9,y-12,2,12);PXF(cx,'#d8b178',x+6,y-14,8,4);if(!known)marker(x,y-24,'!','#ffe482')});
  for(const [i,u]of ruins.entries()){
    const o=at(u.tx,u.ty-1);entity(o,extras.shrine,18,26,realm.lit.includes(i)?'':'!');
    if(realm.lit.includes(i))add(o,(x,y)=>glow(x,y-22,23,'#62ffceaa'))
@@ -4376,7 +4477,7 @@ const coop=(()=>{
   if(op==='ping'){const o=Array.isArray(arg)&&Number.isFinite(arg[0])&&Number.isFinite(arg[1])?{x:clamp(arg[0],0,MW*T),y:clamp(arg[1],0,MH*T)}:u.p;ping(o.x,o.y,u.id);return}
   if(op==='respawn'&&u.p.hp<=0){Object.assign(u.p,{hp:P.maxHp,x:camp.x,y:camp.y+32,inv:2});send(u.ch,{k:'warp',x:u.p.x,y:u.p.y});return}
   if(u.p.hp<=0)return;
-  if(!guestSpend&&['buy','build','craft','card'].includes(op)){send(u.ch,{k:'message',msg:'The host has paused guest spending and building.'});return}
+  if(!guestSpend&&['buy','build','craft','card','surplus'].includes(op)){send(u.ch,{k:'message',msg:'The host has paused guest spending and building.'});return}
   asPlayer(u,()=>{
    if(op==='strike'&&u.ready<=time){
     if(!equipped)attack(clamp(Number(arg)||.01,.01,1));
@@ -4412,6 +4513,7 @@ const coop=(()=>{
     if(b&&['Repair','Call','Rest','Hatch','Train'].includes(b.lastChild.textContent)||b&&page===5)b.click();
     send(u.ch,{k:'craft',msg:guideInfo})
    }
+   if(op==='surplus'&&dist(merch)<32){state='shop';sellSurplus(true);send(u.ch,{k:'shop',msg:shopMsg})}
    if(op==='rename'&&realm.pets[realm.pet])realm.pets[realm.pet].name=clean(arg)||realm.pets[realm.pet].name
   });
   outTimer=.1
@@ -4572,7 +4674,7 @@ const coop=(()=>{
 window.__wm={
  island:seed=>{newGame({seed});return {...worldReport,issues:validateWorld(),seed,chests:chests.length}},
  player:()=>P,state:v=>{if(v)state=v;return state},camp:()=>({...camp}),canWalk:(x,y)=>canWalk(x,y,5),tile:(x,y)=>tileAt(x,y),
- pockets:()=>findPockets().pockets.map(p=>({n:p.q.length,x:p.q[0]%MW,y:(p.q[0]/MW)|0,t:world[p.q[0]]})),save:()=>save(),validate:()=>validateWorld(),party:()=>coop.debug,netStatus:()=>coop.status(),
+ pockets:()=>findPockets().pockets.map(p=>({n:p.q.length,x:p.q[0]%MW,y:(p.q[0]/MW)|0,t:world[p.q[0]]})),save:()=>save(),validate:()=>validateWorld(),party:()=>coop.debug,give:(w,s)=>{materials[0]+=w;materials[1]+=s;lastScreen="";return [...materials]},netStatus:()=>coop.status(),
  mob:(type,x,y,elite)=>{const m=mkMob(type,x,y);m.tag=1;if(elite)makeElite(m);m.aggro=true;mobs.push(m);return mobs.length},
  mobs:()=>mobs.map(m=>({tag:!!m.tag,boss:!!m.d.boss,type:m.type,x:m.x,y:m.y,hp:m.hp,max:m.max,elite:!!m.elite,phase:m.phase||1,inside:!m.d.fly&&!m.d.boss&&solid(m.x,m.y,Math.max(2,(m.d.r||5)-2))})),
  clearMobs:()=>{mobs=mobs.filter(m=>m.d.boss)},zones:()=>zones.length,

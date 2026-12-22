@@ -14,6 +14,15 @@
 - Sliding around corners; no more sticking on tile edges.
 - **Unstuck** in the pause menu.
 
+### Exploration
+- **Lore stones** across the island tell the story of the five clans.
+- **Campsites** in quiet glades: rest to heal, and each one becomes a fast-travel point.
+- Footprints in snow and sand.
+
+### Progression and economy
+- **Achievements** (pause menu), unlocked from progress you already have.
+- **Sell surplus** at the merchant: sells wood and stone above a 20-unit reserve, after a confirmation.
+
 ### Map
 - Zoom, drag, recenter, legend and place names.
 - Waypoints plot a real route; the on-screen arrow follows it and warns when a boat is needed.
